@@ -264,6 +264,7 @@ inline std::string number(double v) {
     F(tact_ord)              \
     F(overflow_cover)        \
     F(dismount_spread)       \
+    F(cooldown_cover)        \
     F(obj_pursue)            \
     F(obj_cap)               \
     F(fast_swaps)            \

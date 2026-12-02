@@ -1178,9 +1178,10 @@ class SweepTests(unittest.TestCase):
         block = native.split("struct ModuleToggles {", 1)[1].split("\n};", 1)[0]
         module_defaults = {k: v == "true" for k, v in re.findall(r"bool (\w+)\{(true|false)\}", block)}
         module_keys = set(module_defaults)
-        self.assertEqual(len(module_keys), 42)
+        self.assertEqual(len(module_keys), 43)
         self.assertTrue(module_defaults["cover_frag"])
         self.assertTrue(module_defaults["offensive_smoke"])
+        self.assertTrue(module_defaults["burst_cover_evade"])
         knobs = ("grenade_danger_radius_m", "medic_search_radius_m", "squad_share_radius_m",
                  "resupply_search_radius_m", "recrew_search_radius_m", "scavenge_search_radius_m",
                  "tank_facing_min_angle_deg")

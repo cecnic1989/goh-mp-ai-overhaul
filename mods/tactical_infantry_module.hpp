@@ -23,7 +23,8 @@ using s::read;
 using s::World;
 inline constexpr bool runtime_allowed = false;
 inline constexpr auto& executable_sha256 = s::executable_sha256;
-inline std::atomic<unsigned> stat_overflow_cover{}, stat_dismount_spread{}, stat_clump_spread{}, stat_march_cover{};
+inline std::atomic<unsigned> stat_overflow_cover{}, stat_dismount_spread{}, stat_clump_spread{}, stat_march_cover{},
+    stat_cooldown_cover{};
 namespace detail {
 using Tick = std::uint32_t;
 template <class T> inline void put(Address ptr, unsigned off, const T& v) {
@@ -719,7 +720,8 @@ inline bool select_screened_cover(Context& c, s::Span list, Purpose purpose, Cho
     best = {pool[winner].desc, winner_score};
     return true;
 }
-inline bool select_cover(Context& c, s::Span list, Purpose purpose, Choice& best) {
+inline bool select_cover(Context& c, s::Span list, Purpose purpose, Choice& best, bool require_screened = false,
+                         bool cooldown_evade = false) {
     if (!list.valid(sizeof(Descriptor), 65536)) return false;
     if (purpose == Purpose::overflow || purpose == Purpose::spread || purpose == Purpose::assist) {
         // Occupied trench slots can fill the entire head of the sorted result vector.
@@ -741,9 +743,8 @@ inline bool select_cover(Context& c, s::Span list, Purpose purpose, Choice& best
     }
     const bool retreat = purpose == Purpose::retreat || (purpose != Purpose::peek && withdrawing(c));
     const bool directed = purpose == Purpose::bound || purpose == Purpose::retreat;
-    const bool check_screen = directed || purpose == Purpose::update || purpose == Purpose::native;
+    const bool check_screen = require_screened || directed || purpose == Purpose::update || purpose == Purpose::native;
     struct Candidate {
-        unsigned index{};
         Descriptor desc{};
         XY point{};
         float native_score{};
@@ -758,20 +759,24 @@ inline bool select_cover(Context& c, s::Span list, Purpose purpose, Choice& best
     };
     std::array<Candidate, p::CoverSelection::limit> pool{};
     unsigned count = 0;
-    for (unsigned i = 0; i < p::CoverSelection::limit && list.first + i * sizeof(Descriptor) < list.end; ++i) {
-        const auto d = read<Descriptor>(list.first + i * sizeof(Descriptor));
+    for (auto it = list.first; it != list.end && count < p::CoverSelection::limit; it += sizeof(Descriptor)) {
+        const auto d = read<Descriptor>(it);
         const XY point = d.xy();
         const float distance = std::hypot(point.x - c.self.x, point.y - c.self.y) / c.w.length;
         if (!std::isfinite(distance) || !within_team(c, point)) continue;
         if (directed && !p::bound_range(purpose == Purpose::retreat).contains(distance)) continue;
+        if (!directed && c.sub &&
+            !p::cover_step_safe(c.self, point, read<XY>(c.sub, 0x28), c.w.length, retreat, cooldown_evade))
+            continue;
+        const bool scr = check_screen && screened(c, d.ptr(), point);
+        if (require_screened && !scr) continue;
         const float nat = read<float>(d.ptr(), 0x80);
         const float align_val = alignment(c, point);
         const float sp = spacing(c, point);
-        const bool scr = check_screen && screened(c, d.ptr(), point);
         const float assist_bonus = c.gunner ? p::assistant_anchor_bonus(point, c.gunner_pos, c.w.length) : 0.f;
         const float base_val = p::cover_score(nat, p::Sight::unknown, retreat, align_val, sp, scr) + assist_bonus;
         const float ph = p::cover_height(read<int>(d.ptr(), 8), read<int>(d.ptr(), 0xc), retreat);
-        pool[count++] = {i, d, point, nat, align_val, sp, assist_bonus, ph, base_val, p::Sight::unknown, scr, false};
+        pool[count++] = {d, point, nat, align_val, sp, assist_bonus, ph, base_val, p::Sight::unknown, scr, false};
     }
     p::CoverSelection selection;
     // Prioritize the 6 LOF ray probes for well-spaced, screened candidates instead of crowded head slots.
@@ -793,14 +798,16 @@ inline bool select_cover(Context& c, s::Span list, Purpose purpose, Choice& best
         const float value = p::cover_score(cand.native_score, cand.visibility, retreat, cand.align_val, cand.spacing_m,
                                            cand.is_screened) +
                             cand.assist_bonus;
-        selection.consider(cand.index, value);
+        selection.consider(i, value);
     }
     if (selection.winner == p::CoverSelection::limit) return false;
-    best = {read<Descriptor>(list.first + selection.winner * sizeof(Descriptor)), selection.score};
+    best = {pool[selection.winner].desc, selection.score};
     return true;
 }
-inline bool choose(Context& c, Address query, Purpose purpose, Choice& best) {
-    return native<s::Test>(0x8B57F0)(query) && select_cover(c, s::span(query, 0), purpose, best);
+inline bool choose(Context& c, Address query, Purpose purpose, Choice& best, bool require_screened = false,
+                   bool cooldown_evade = false) {
+    return native<s::Test>(0x8B57F0)(query) &&
+           select_cover(c, s::span(query, 0), purpose, best, require_screened, cooldown_evade);
 }
 inline void claim(const Context& c, XY goal) {
     claims.claim({scene, c.actor, c.squad, c.soldier->id, goal, c.now + 12}, c.now);
@@ -957,15 +964,47 @@ inline bool issue_at_rush(Context& c, Address state, const close_grenade::Choice
     close_grenade::note_rush(c.w, rush.target, c.actor, seq);
     return true;
 }
+struct FireState {
+    Tick fire_deadline{};
+    float fire_remaining_s{};
+    bool reload_timed{};
+    float reload_remaining_s{};
+    float lockout_s{};
+};
+inline Tick current_fire_deadline(Address brain) {
+    return read<Byte>(brain, 0x3dc) ? read<Tick>(brain, 0x3a8) : read<Tick>(brain, 0x3a0);
+}
+inline FireState inspect_fire_state(const Context& c) {
+    FireState out{};
+    if (!(c.w.ticks > 0.f) || !std::isfinite(c.w.ticks)) return out;
+    out.fire_deadline = current_fire_deadline(c.brain);
+    if (out.fire_deadline)
+        out.fire_remaining_s = static_cast<float>(static_cast<std::int32_t>(out.fire_deadline - c.w.now)) / c.w.ticks;
+    const Address weapon = s::live_runtime(c.w) ? pr::selected_place(c.actor) : 0;
+    const Address charger = weapon ? read<Address>(weapon, 0xb0) : 0;
+    if (charger) {
+        const Tick reload_dl = read<Tick>(charger, 0x10);
+        if (reload_dl) {
+            out.reload_timed = true;
+            out.reload_remaining_s = static_cast<float>(static_cast<std::int32_t>(reload_dl - c.w.now)) / c.w.ticks;
+        }
+    }
+    out.lockout_s =
+        p::weapon_lockout_s(out.fire_deadline != 0, out.fire_remaining_s, out.reload_timed, out.reload_remaining_s);
+    return out;
+}
 inline bool hold_shot(Context& c) {
     load_role(*c.soldier, c.now);
     float range = read<float>(c.brain, 0x14c);
     auto place = pr::selected_place(c.actor);
     if (place) range = native<float (*)(Address)>(0x81F660)(place);
     float distance = pr::distance(read<pr::Vec3>(c.sub, 0x28), read<pr::Vec3>(c.actor, 0x74));
+    const auto fs = inspect_fire_state(c);
+    const bool ready =
+        !p::cooldown_evade_allowed(config::active().modules.burst_cover_evade, c.soldier->covered, fs.lockout_s);
     return p::fire_first(distance, range, c.soldier->smg, current_sight(c) == p::Sight::open, c.soldier->covered,
                          c.soldier->role == p::Role::heavy || c.gunner || (c.team && !c.moving_element),
-                         c.now < c.soldier->fire_until, held_effective_vs_target(c.actor, c.sub));
+                         c.now < c.soldier->fire_until, held_effective_vs_target(c.actor, c.sub), ready);
 }
 inline bool placement_ready(const Context& c, bool overflow) {
     return on_foot(c.actor) && s::free_slot(c.actor) && movement_available(c.w, c.actor, c.brain, overflow) &&
@@ -1292,7 +1331,14 @@ inline bool movement(Context& c, Address state) {
     if (c.gunner && lagging(c)) return follow_gunner(c, place_soldier);
     close_grenade::Choice rush{};
     if (c.now >= c.soldier->next_search && at_rush(c, rush)) return issue_at_rush(c, state, rush);
-    if (!c.sub || c.now < c.soldier->fire_until || c.now < c.soldier->next_search) return false;
+    const auto fs = inspect_fire_state(c);
+    p::observe_fire_state(*c.soldier, fs.fire_deadline != 0, fs.fire_deadline, fs.fire_remaining_s, fs.reload_timed,
+                          fs.reload_remaining_s);
+    const bool dwell_released =
+        p::cooldown_releases_dwell(config::active().modules.burst_cover_evade, c.soldier->covered,
+                                   c.soldier->fired_since_move, withdrawing(c), fs.lockout_s);
+    const bool from_cooldown = dwell_released && c.now < c.soldier->fire_until;
+    if (!c.sub || (!dwell_released && c.now < c.soldier->fire_until) || c.now < c.soldier->next_search) return false;
     bool rejoin = lagging(c), retreat = withdrawing(c);
     if (c.team && c.team->issue_phase != c.team->phase_at) {
         c.team->issued_bounds = 0;
@@ -1317,8 +1363,11 @@ inline bool movement(Context& c, Address state) {
     Search search(c, state, goal, 6);
     search.directed(c, direction, p::bound_range(retreat).minimum, retreat);
     Choice choice;
-    if (choose(c, search.ptr(), retreat ? Purpose::retreat : Purpose::bound, choice))
-        return issue(c, state, &choice.spot, nullptr, -1, retreat ? 8 : 7, squad_bound);
+    if (choose(c, search.ptr(), retreat ? Purpose::retreat : Purpose::bound, choice)) {
+        if (!issue(c, state, &choice.spot, nullptr, -1, retreat ? 8 : 7, squad_bound)) return false;
+        if (from_cooldown) stat_cooldown_cover.fetch_add(1, std::memory_order_relaxed);
+        return true;
+    }
     if (!point_action) return false;
     const XY lat = p::left(direction);
     const sim::Vec3 self_pos = s::pos(c.actor);
@@ -1343,7 +1392,9 @@ inline bool movement(Context& c, Address state) {
         }
     }
     if (best_sp < 0.f) return false;
-    return issue(c, state, nullptr, &chosen, -1, point_action, squad_bound);
+    if (!issue(c, state, nullptr, &chosen, -1, point_action, squad_bound)) return false;
+    if (from_cooldown) stat_cooldown_cover.fetch_add(1, std::memory_order_relaxed);
+    return true;
 }
 inline bool try_battle_clump_disperse(Context& c, Address state) {
     if (c.soldier->covered || !c.squad || !c.sub) return false;
@@ -1395,10 +1446,16 @@ inline bool update_cover(Context& c, Address state) {
     coordinate(c);
     close_grenade::Choice rush{};
     if (c.now >= c.soldier->next_search && at_rush(c, rush)) return issue_at_rush(c, state, rush);
-    if (!c.sub || c.now < c.soldier->fire_until || c.now < c.soldier->next_search) return false;
+    const auto fs = inspect_fire_state(c);
+    p::observe_fire_state(*c.soldier, fs.fire_deadline != 0, fs.fire_deadline, fs.fire_remaining_s, fs.reload_timed,
+                          fs.reload_remaining_s);
+    const bool cooldown_evade = !withdrawing(c) && p::cooldown_evade_allowed(config::active().modules.burst_cover_evade,
+                                                                             c.soldier->covered, fs.lockout_s);
+    if (!c.sub || (!cooldown_evade && c.now < c.soldier->fire_until) || c.now < c.soldier->next_search) return false;
     if (c.team && (c.moving_element || lagging(c))) {
         // The follower branch reaches update_cover independently of native formation twitch.
-        return movement(c, state);
+        if (movement(c, state)) return true;
+        if (!cooldown_evade || c.now < c.soldier->next_search) return false;
     }
     if (!c.soldier->covered && try_battle_clump_disperse(c, state)) return true;
     const bool screen = screened(c);
@@ -1408,7 +1465,7 @@ inline bool update_cover(Context& c, Address state) {
         p::stable_cover(c.now, *c.soldier, screen, read<unsigned>(c.sub, 0x14) & 0x180, visibility == p::Sight::open) ||
         (c.soldier->covered && keep_open_shot))
         return false;
-    Search search(c, state, c.self, c.soldier->covered ? 6.f : 10.f);
+    Search search(c, state, c.self, c.soldier->covered ? 6.f : (cooldown_evade ? p::kCooldownCoverRadiusM : 10.f));
     // Evaluate both descriptors with identical weights. Native zeroes w170 only for the incumbent.
     auto q = search.ptr();
     put(q, 0x124, std::uint16_t{0});
@@ -1418,8 +1475,9 @@ inline bool update_cover(Context& c, Address state) {
     put(q, 0x178, 10.f);
     c.soldier->next_search = c.now + 1;
     Choice choice;
-    if (!choose(c, q, Purpose::update, choice)) return false;
-    if (!c.soldier->covered && keep_open_shot && !screened(c, choice.spot.ptr(), choice.spot.xy())) return false;
+    const bool require_screened = !c.soldier->covered && (keep_open_shot || cooldown_evade);
+    if (!choose(c, q, Purpose::update, choice, require_screened, cooldown_evade)) return false;
+    if (require_screened && !screened(c, choice.spot.ptr(), choice.spot.xy())) return false;
     if (c.soldier->covered) {
         auto current = read<Descriptor>(read<Address>(c.actor, 0xdc0), 0x20);
         native<void (*)(Address)>(0x8BB180)(current.ptr() + 0x5c);
@@ -1431,7 +1489,9 @@ inline bool update_cover(Context& c, Address state) {
             p::cover_score(read<float>(current.ptr(), 0x80), visibility, withdrawing(c), 0, spacing(c, c.self), screen);
         if (!std::isfinite(incumbent) || choice.score < incumbent + 8) return false;
     }
-    return issue(c, state, &choice.spot, nullptr, -1, 7);
+    if (!issue(c, state, &choice.spot, nullptr, -1, 7)) return false;
+    if (cooldown_evade) stat_cooldown_cover.fetch_add(1, std::memory_order_relaxed);
+    return true;
 }
 inline bool detour(Context& c, Address state) {
     if (!c.sub || c.now < c.soldier->detour_until || !s::free_slot(c.actor)) return false;
@@ -1543,6 +1603,29 @@ inline void dispatch(Address b) {
                     posture, c.soldier->covered, bal.no_retreat, read<unsigned>(c.sub, 0x14),
                     p::meters_between(c.self, read<XY>(c.sub, 0x28), c.w.length),
                     [&] { return held_effective_vs_target(c.actor, c.sub) || visible_soft_target(c); });
+                const auto fs = inspect_fire_state(c);
+                p::observe_fire_state(*c.soldier, fs.fire_deadline != 0, fs.fire_deadline, fs.fire_remaining_s,
+                                      fs.reload_timed, fs.reload_remaining_s);
+                const bool enabled = config::active().modules.burst_cover_evade;
+                const bool retreating = !bal.no_retreat && posture <= p::fallback;
+                if (p::cooldown_evade_allowed(enabled, c.soldier->covered, fs.lockout_s) && s::free_slot(c.actor) &&
+                    c.now >= c.soldier->next_search) {
+                    // Fast-forward OutdoorsBattle (0x1110738) cover/movement timers during post-shot
+                    // FiringTimeout or reload lockouts so exposed soldiers seek cover or withdraw instead of staring.
+                    const Address leaf = read<Address>(b, 0xe8);
+                    if (leaf && read<Address>(leaf, 0x30) == b && read<Address>(leaf) == s::base + 0x1110738) {
+                        const Tick now_tick = c.w.now ? c.w.now : Tick{1};
+                        if (!retreating) {
+                            const Tick cover_due = read<Tick>(leaf, 0x3f0);
+                            if (!cover_due || cover_due > c.w.now) put(leaf, 0x3f0, now_tick);
+                        }
+                        if (p::cooldown_releases_dwell(enabled, c.soldier->covered, c.soldier->fired_since_move,
+                                                       retreating, fs.lockout_s)) {
+                            const Tick move_due = read<Tick>(leaf, 0x3ec);
+                            if (!move_due || move_due > c.w.now) put(leaf, 0x3ec, now_tick);
+                        }
+                    }
+                }
             }
             put(b, 0x52c, int(posture));
             put(b, 0x530, Tick{});
@@ -1552,6 +1635,44 @@ inline void dispatch(Address b) {
         native<void (*)(Address, Byte)>(0x91B360)(b, 0);
     }
     original.base(b);
+}
+inline bool try_cover_duck(Context& c, Address state) {
+    if (!s::live_runtime(c.w) || !c.soldier->covered || c.now < c.soldier->next_cover_duck || !s::free_slot(c.actor))
+        return false;
+    const Address vt = read<Address>(state);
+    const bool horizontal = vt == s::base + 0x1110578;
+    const bool vertical = vt == s::base + 0x1110688;
+    if (!horizontal && !vertical) return false;
+    const Tick move_due = read<Tick>(state, 0x3ec);
+    if (move_due && move_due <= c.w.now && read<int>(c.brain, 0x52c) != p::hold) return false;
+    const Address cover = read<Address>(c.actor, 0xdc0);
+    const int pose = cover ? read<int>(cover, 0x10) : 0;
+    if (!pose) return false;
+    // Match native CoverBattle::Interrupt (0x960670): enemy in cover's front/side firing sector (0x1c0),
+    // current pose is an exposed/hideable firing pose (flag bit 0 via 0x8AE830), and cover has a hide pose (mask 2).
+    const std::uint32_t sector = native<std::uint32_t (*)(Address, Address)>(0x8BB8A0)(cover + 0x20, c.sub + 0x28);
+    if ((sector & 0x1c0u) == 0) return false;
+    const auto fs = inspect_fire_state(c);
+    const float wait_s =
+        p::cover_duck_wait_s(config::active().modules.burst_cover_evade, c.soldier->covered, screened(c),
+                             fs.reload_timed, fs.reload_remaining_s, fs.fire_deadline != 0, fs.fire_remaining_s);
+    if (!(wait_s > 0.f)) return false;
+    const std::uint32_t flags = native<std::uint32_t (*)(int)>(0x8AE830)(pose);
+    if ((flags & 1u) == 0) return false;
+    if (horizontal && !native<int (*)(Address, int)>(0x8AECC0)(cover, 0x40)) return false;
+    const int hide_id = native<int (*)(Address, int)>(0x8AECC0)(cover, 2);
+    if (!hide_id || hide_id == pose) return false;
+    const Address order = native<Address (*)(int)>(0x8EC060)(hide_id);
+    const Address seq = order ? native<s::Unary>(0x92ABB0)(state) : 0;
+    if (!seq) {
+        s::discard(order);
+        return false;
+    }
+    put(state, 0x3fc, p::deadline(c.w.now, c.w.duration(wait_s)));
+    native<Address (*)(Address, Address, int, Byte)>(0x919270)(seq, order, 0, 1);
+    c.soldier->next_cover_duck = c.now + wait_s + 0.4;
+    stat_cooldown_cover.fetch_add(1, std::memory_order_relaxed);
+    return true;
 }
 inline void cover_execute(Address state) {
     Guard guard;
@@ -1565,6 +1686,8 @@ inline void cover_execute(Address state) {
         if (at_rush(c, rush)) {
             const Tick due = read<Tick>(state, 0x3ec);
             if (!due || due > c.w.now) put(state, 0x3ec, c.w.now ? c.w.now : Tick{1});
+        } else if (try_cover_duck(c, state)) {
+            return;
         }
     } else if (for_ai_march_state(c, state) && c.now < c.soldier->cover_break_until &&
                (read<unsigned>(c.brain, 0x39c) & (1u << 9))) {
@@ -1631,6 +1754,8 @@ template <bool Cover> void post_move(Address state) {
     close_grenade::Choice rush{};
     if (was_rush || at_rush(c, rush)) {
         c.soldier->moved = c.now;
+        c.soldier->move_fire_deadline = current_fire_deadline(c.brain);
+        c.soldier->fired_since_move = false;
         c.soldier->fire_until = p::never;
         put(state, 0x3ec, p::deadline(c.w.now, c.w.duration(.25f)));
         return;
@@ -1638,6 +1763,8 @@ template <bool Cover> void post_move(Address state) {
     auto posture = static_cast<p::Posture>(std::clamp(read<int>(c.brain, 0x52c), 0, 4));
     float wait = p::dwell(posture, Cover, screened(c));
     c.soldier->moved = c.now;
+    c.soldier->move_fire_deadline = current_fire_deadline(c.brain);
+    c.soldier->fired_since_move = false;
     c.soldier->fire_until = c.now + wait;
     const auto duration = c.w.duration(wait);
     put(state, 0x3ec, p::deadline(c.w.now, duration));
@@ -1929,5 +2056,6 @@ inline void after_hooks_removed() {
     stat_dismount_spread = 0;
     stat_clump_spread = 0;
     stat_march_cover = 0;
+    stat_cooldown_cover = 0;
 }
 } // namespace goh::tactical_infantry

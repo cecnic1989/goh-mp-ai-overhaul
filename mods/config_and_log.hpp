@@ -79,6 +79,7 @@ struct ModuleToggles {
     bool convoy_spacing{true};
     bool cover_frag{true};
     bool offensive_smoke{true};
+    bool burst_cover_evade{true};
 };
 
 struct Tuning {
@@ -371,6 +372,8 @@ inline Settings parse_ini(std::string_view text) {
                             m.cover_frag = detail::parse_bool(val, m.cover_frag);
                         else if (key == "offensive_smoke")
                             m.offensive_smoke = detail::parse_bool(val, m.offensive_smoke);
+                        else if (key == "burst_cover_evade")
+                            m.burst_cover_evade = detail::parse_bool(val, m.burst_cover_evade);
                     } else if (section == "tuning") {
                         auto& t = s.tuning;
                         if (key == "grenade_detect_radius_m")

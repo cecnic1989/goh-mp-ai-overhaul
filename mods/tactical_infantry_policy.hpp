@@ -71,19 +71,61 @@ inline constexpr float kMarchCoverRadiusM = 18.0f;
 inline constexpr double kMarchCoverCooldownS = 10.0;
 inline constexpr double kMarchCoverRetryS = 2.5;
 inline constexpr double kCoverBreakHoldS = 10.0;
+inline constexpr float kCooldownMoveMinS = 0.8f;
+inline constexpr float kCooldownCoverRadiusM = 15.f;
+inline constexpr float kCooldownCoverMinEnemyM = 12.f;
+inline constexpr float kCoverDuckReloadMinS = 1.0f;
+inline constexpr float kCoverDuckFireMinS = 1.35f;
+inline constexpr float kCoverDuckLeadS = 0.55f;
 
 struct Soldier {
     Posture posture{hold};
-    bool initialized{}, covered{};
+    bool initialized{}, covered{}, fired_since_move{};
+    std::uint32_t move_fire_deadline{};
     double changed{never}, entered{never}, left_cover{never}, moved{never}, fire_until{never}, detour_until{never},
         next_search{never}, dispersed_at{never}, disperse_retry{never}, cover_break_until{never},
-        march_cover_retry{never};
+        march_cover_retry{never}, next_cover_duck{never};
     void observe_cover(bool present, double now) {
         if (present && !covered) entered = now;
         if (!present && covered) left_cover = now;
         covered = present;
     }
 };
+inline float weapon_lockout_s(bool fire_timed, float fire_remaining_s, bool reload_timed, float reload_remaining_s) {
+    float lock = 0.f;
+    if (fire_timed && std::isfinite(fire_remaining_s) && fire_remaining_s > 0.f && fire_remaining_s <= 30.f)
+        lock = (std::max)(lock, fire_remaining_s);
+    if (reload_timed && std::isfinite(reload_remaining_s) && reload_remaining_s > 0.f && reload_remaining_s <= 20.f)
+        lock = (std::max)(lock, reload_remaining_s);
+    return lock;
+}
+inline void observe_fire_state(Soldier& s, bool fire_timed, std::uint32_t fire_deadline, float fire_remaining_s,
+                               bool reload_timed, float reload_remaining_s) {
+    const bool fresh_shot = fire_timed && fire_deadline != 0 && fire_deadline != s.move_fire_deadline &&
+                            std::isfinite(fire_remaining_s) && fire_remaining_s > 0.f && fire_remaining_s <= 30.f;
+    const bool reloading =
+        reload_timed && std::isfinite(reload_remaining_s) && reload_remaining_s > 0.f && reload_remaining_s <= 20.f;
+    if (fresh_shot || reloading) s.fired_since_move = true;
+}
+inline bool cooldown_evade_allowed(bool enabled, bool covered, float lockout_s) {
+    return enabled && !covered && std::isfinite(lockout_s) && lockout_s >= kCooldownMoveMinS;
+}
+inline bool cooldown_releases_dwell(bool enabled, bool covered, bool fired_since_move, bool retreating,
+                                    float lockout_s) {
+    return retreating && cooldown_evade_allowed(enabled, covered, lockout_s) && fired_since_move;
+}
+inline float cover_duck_wait_s(bool enabled, bool covered, bool screened, bool reload_timed, float reload_remaining_s,
+                               bool fire_timed, float fire_remaining_s) {
+    if (!enabled || !covered || !screened) return 0.f;
+    float wait = 0.f;
+    if (reload_timed && std::isfinite(reload_remaining_s) && reload_remaining_s >= kCoverDuckReloadMinS &&
+        reload_remaining_s <= 20.f)
+        wait = (std::max)(wait, std::clamp(reload_remaining_s - kCoverDuckLeadS, 0.45f, 3.0f));
+    if (fire_timed && std::isfinite(fire_remaining_s) && fire_remaining_s >= kCoverDuckFireMinS &&
+        fire_remaining_s <= 30.f)
+        wait = (std::max)(wait, std::clamp(fire_remaining_s - kCoverDuckLeadS, 0.45f, 2.2f));
+    return wait;
+}
 inline Posture decide(Soldier& s, const Balance& b, Posture original, double now) {
     const float k = s.covered ? 1.5f : (now - s.left_cover < 4 ? 1.35f : 1.f);
     const float tr = b.b * b.retreat_ratio * k, ta = b.a * b.advance_ratio * k;
@@ -319,8 +361,8 @@ inline bool replan(XY previous, XY destination, XY self, float length, bool comb
     return d > threshold * threshold && d > .5f * squared(self - destination);
 }
 inline bool fire_first(float distance, float range, bool smg, bool open, bool cover, bool overwatch, bool dwell,
-                       bool weapon_effective = true) {
-    return weapon_effective && open && distance <= range * (smg ? .65f : .78f) && range > 0 &&
+                       bool weapon_effective = true, bool weapon_ready = true) {
+    return weapon_effective && weapon_ready && open && distance <= range * (smg ? .65f : .78f) && range > 0 &&
            (cover || overwatch || dwell);
 }
 inline bool at_rush_allowed(float morale, bool no_advance) {
@@ -456,6 +498,14 @@ inline bool dispersion_step_safe(XY from, XY to, XY threat) {
     const XY to_threat = unit(threat - from);
     if (!squared(to_threat)) return false;
     return dot(to - from, to_threat) <= 0.f;
+}
+inline bool cover_step_safe(XY self, XY candidate, XY threat, float length, bool retreat, bool cooldown_evade) {
+    if (!std::isfinite(threat.x) || !std::isfinite(threat.y) || !(length > 0.f)) return true;
+    if (retreat) return dispersion_step_safe(self, candidate, threat);
+    if (!cooldown_evade) return true;
+    const float now_m = meters_between(self, threat, length);
+    const float dest_m = meters_between(candidate, threat, length);
+    return dest_m >= kCooldownCoverMinEnemyM || dest_m >= now_m;
 }
 inline bool spacing_improved(float current_spacing_m, float candidate_spacing_m, bool screened_cover) {
     if (!std::isfinite(candidate_spacing_m)) return candidate_spacing_m > 0.f;

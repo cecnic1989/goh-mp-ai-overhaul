@@ -77,6 +77,7 @@ struct Stats {
     std::uint32_t tact_ord{};
     std::uint32_t overflow_cover{};
     std::uint32_t dismount_spread{};
+    std::uint32_t cooldown_cover{};
     std::uint32_t obj_pursue{};
     std::uint32_t obj_cap{};
     std::uint32_t fast_swaps{}, missile_holds{}, squad_ammo{}, squad_bandages{}, scavenge{};

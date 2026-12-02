@@ -235,6 +235,53 @@ void spacing_and_movement() {
     assert(!p::fire_first(1, 100, false, true, false, false, false));
     assert(p::fire_first(1, 100, false, true, false, false, true));
     assert(!p::fire_first(20, 100, false, true, true, true, true, false)); // ineffective rifle vs armor never freezes
+    assert(!p::fire_first(20, 100, false, true, false, true, true, true,
+                          false)); // cooldown/reload never freezes exposed soldier
+    // Weapon lockout / burst-and-cover policy: only timed future lockouts >= 0.8 s allow exposed cover evade,
+    // and only a new shot (or reload) since the last move releases open-ground movement dwell.
+    assert(p::weapon_lockout_s(false, 2.5f, false, 3.0f) == 0.f);
+    assert(p::weapon_lockout_s(true, -0.5f, true, 0.f) == 0.f);
+    assert(p::weapon_lockout_s(true, 31.f, true, 21.f) == 0.f);
+    assert(std::abs(p::weapon_lockout_s(true, 2.2f, false, 0.f) - 2.2f) < 1e-4f);
+    assert(std::abs(p::weapon_lockout_s(true, 1.1f, true, 3.4f) - 3.4f) < 1e-4f);
+    assert(!p::cooldown_evade_allowed(false, false, 2.5f));
+    assert(!p::cooldown_evade_allowed(true, true, 2.5f));
+    assert(!p::cooldown_evade_allowed(true, false, 0.79f));
+    assert(p::cooldown_evade_allowed(true, false, 0.80f));
+    p::Soldier shooter;
+    shooter.move_fire_deadline = 1000u;
+    p::observe_fire_state(shooter, true, 1000u, 1.8f, false, 0.f); // leftover cooldown from before move
+    assert(!shooter.fired_since_move);
+    assert(!p::cooldown_releases_dwell(true, false, shooter.fired_since_move, true, 1.8f));
+    p::observe_fire_state(shooter, true, 1250u, 2.1f, false, 0.f); // fresh burst fired after move
+    assert(shooter.fired_since_move);
+    assert(p::cooldown_releases_dwell(true, false, shooter.fired_since_move, true, 2.1f));
+    assert(!p::cooldown_releases_dwell(true, false, shooter.fired_since_move, false,
+                                       2.1f)); // don't rush forward open bounds
+    assert(!p::cooldown_releases_dwell(true, true, shooter.fired_since_move, true, 2.1f));  // covered stays put
+    assert(!p::cooldown_releases_dwell(true, false, shooter.fired_since_move, true, 0.5f)); // nearly ready to fire
+    p::Soldier reloader;
+    reloader.move_fire_deadline = 500u;
+    p::observe_fire_state(reloader, false, 0u, 0.f, true, 2.5f); // active reload also releases retreating dwell
+    assert(reloader.fired_since_move && p::cooldown_releases_dwell(true, false, reloader.fired_since_move, true, 2.5f));
+    // Cover-duck policy: duck behind screened cover on >= 1.0 s reload or >= 1.35 s FiringTimeout, popping back
+    // up 0.55 s early so firing rate is preserved while exposure drops.
+    assert(p::cover_duck_wait_s(false, true, true, true, 3.0f, true, 2.5f) == 0.f);
+    assert(p::cover_duck_wait_s(true, false, true, true, 3.0f, true, 2.5f) == 0.f);
+    assert(p::cover_duck_wait_s(true, true, false, true, 3.0f, true, 2.5f) == 0.f);
+    assert(p::cover_duck_wait_s(true, true, true, false, 0.f, true, 1.30f) == 0.f); // rapid MG stays up
+    assert(std::abs(p::cover_duck_wait_s(true, true, true, false, 0.f, true, 2.50f) - 1.95f) < 1e-4f);
+    assert(std::abs(p::cover_duck_wait_s(true, true, true, true, 3.00f, false, 0.f) - 2.45f) < 1e-4f);
+    assert(std::abs(p::cover_duck_wait_s(true, true, true, true, 5.00f, false, 0.f) - 3.00f) < 1e-4f);
+    // Retreating omnidirectional cover never steps toward the threat; non-retreating cooldown cover allows
+    // stepping into cover >= 12 m from the enemy while refusing to close into < 12 m point-blank danger.
+    assert(!p::cover_step_safe({329.f, 440.f}, {225.f, 427.f}, {167.f, 436.f}, 20.f, true, false));
+    assert(p::cover_step_safe({329.f, 440.f}, {420.f, 440.f}, {167.f, 436.f}, 20.f, true, false));
+    assert(p::cover_step_safe({329.f, 440.f}, {329.f, 520.f}, {167.f, 436.f}, 20.f, true, false));
+    assert(p::cover_step_safe({0.f, 0.f}, {120.f, 0.f}, {560.f, 0.f}, 20.f, false, true));  // 28m -> 22m (>= 12m) ok
+    assert(!p::cover_step_safe({0.f, 0.f}, {120.f, 0.f}, {200.f, 0.f}, 20.f, false, true)); // 10m -> 4m (< 12m) blocked
+    assert(p::cover_step_safe({0.f, 0.f}, {-40.f, 0.f}, {160.f, 0.f}, 20.f, false, true));  // 8m -> 10m (farther) ok
+    assert(p::cover_step_safe({0.f, 0.f}, {120.f, 0.f}, {200.f, 0.f}, 20.f, false, false)); // non-cooldown unchanged
     assert(p::at_rush_allowed(75.f, false) && p::at_rush_allowed(30.f, false));
     assert(!p::at_rush_allowed(29.9f, false) && !p::at_rush_allowed(80.f, true));
     // Stand-off stays at ~0.75 * throw_range, strictly outside effect_radius + 2.5m and inside max_range - 1.5m.
@@ -751,9 +798,11 @@ void lifecycle() {
     d::issued.store(9);
     t::stat_clump_spread.store(4);
     t::stat_march_cover.store(5);
+    t::stat_cooldown_cover.store(6);
     assert(t::stat_issued() == 9);
     t::after_hooks_removed();
-    assert(t::stat_issued() == 0 && t::stat_clump_spread == 0 && t::stat_march_cover == 0);
+    assert(t::stat_issued() == 0 && t::stat_clump_spread == 0 && t::stat_march_cover == 0 &&
+           t::stat_cooldown_cover == 0);
     d::soldiers[0].key = 1;
     d::squads[0].key = 2;
     d::claims.entries[0].actor = 3;
