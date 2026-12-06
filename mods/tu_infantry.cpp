@@ -7,6 +7,7 @@
 //   - Crush scanner and root hazard arbitration (3 hooks)
 //   - Engine fixes (8 hooks) and lull reloading
 //   - Tactical Objectives: Pursue & Cap (0 extra hooks)
+//   - Defend position: stage-0 marker probe, verbose log only (0 hooks)
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -22,6 +23,7 @@
 #include "recrew_weapons_module.hpp"
 #include "scavenge_module.hpp"
 #include "engine_fixes_module.hpp"
+#include "defend_position_module.hpp"
 #include "movement_recovery_module.hpp"
 #include "tactical_objectives_module.hpp"
 
@@ -72,6 +74,7 @@ bool stage_hooks(runtime::Address base, const char* sha, HookCreateFn create, Ho
 
 void on_hooks_enabled(runtime::Address base) {
     tactical_objectives::reset();
+    defend_position::reset();
     const runtime::Address master_ptr = runtime::read<runtime::Address>(base, runtime::table().glob.master_client);
     const runtime::Byte local_pl = runtime::read<runtime::Byte>(base, runtime::table().glob.local_player);
     const auto route = auto_smoke::vehicle::vehicle_control_route(base, master_ptr, local_pl);
@@ -140,6 +143,7 @@ void with_actor_quant(runtime::Address actor, ActorQuantNextFn next, void* ctx) 
         return ai_support::resolve(world, support_actor_id) && runtime::actor_ai_allowed(actor);
     };
     if (!present()) return;
+    defend_position::probe(world);
     if (config::active().modules.hit_the_dirt && (runtime::read<runtime::Byte>(actor, 0x30) & 4)) {
         hit_the_dirt::on_human_post_quant(world, actor);
         if (!present()) return;
