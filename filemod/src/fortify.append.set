@@ -1,0 +1,20 @@
+
+; [GOH-AI] Defend position: a placeable marker, modelled on the vanilla "automedic" action above.
+; The drag arrow is left visible (no HideLdragArrow) so the player can set a facing.
+(define "defend_marker"
+	{Action "%name"
+		{Cursor "barricade"}
+		{Button}
+		{fx "flashgreen"}
+		{Entity "defend_zone_vis"}
+		{AbleRotate}
+		{ScaleFromSize 10}
+		{TerrainRestrictions %restrictions}
+		{Key "actions/%name"}
+		{Instructions
+			{install "%entity"}
+		}
+	}
+)
+
+("defend_marker"	name(defend_position) entity(defend_zone) restrictions("water") )

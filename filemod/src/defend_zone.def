@@ -1,0 +1,34 @@
+{game_entity	;// [GOH-AI] marker placed by the "defend_position" action. No gameplay effect of its own.
+	{Extension "defend_zone.mdl"}
+	{props "defend_zone"}
+
+	{DecalView zone_circle	;// outer circle, about 10 m radius
+		{Sprite "automedic.ebm"
+			{Visibility 0.25}
+			{PreScaleX 1.0}
+			{PreScaleY 1.0}
+		}
+		{Layer grounddynamic}
+	}
+
+	{DecalView facing_arrow	;// points the way the marker faces (set by click-and-drag)
+		{Sprite "defend_arrow.ebm"
+			{PreScaleX 1.0}
+			{PreScaleY 1.0}
+		}
+		{ground}
+		{Layer grounddynamic}
+	}
+
+	; Explicit placement size, independent of the rendered decal.
+	{Volume "placement_size"
+		{Bone "pointer"}
+		{Box 14 1836 1836}
+		{Position 5 0 0}
+		{Material "misc"}
+		{Density 0}
+		{able clear}
+	}
+
+	{NoGetShadows}
+}

@@ -1,0 +1,19 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgctxt "actionbar/defend_position"
+msgid "Defend position"
+msgstr ""
+
+msgctxt "actionbar/defend_position/usage"
+msgid "After clicking this button, click on the ground to defend that area all round, or click and drag to defend it facing the direction you drag."
+msgstr ""
+
+msgctxt "options/keys/actions/defend_position"
+msgid "Defend position"
+msgstr ""
+
+msgctxt "options/keys/actions/defend_position#desc"
+msgid "Place a marker for the selected squads to defend"
+msgstr ""
