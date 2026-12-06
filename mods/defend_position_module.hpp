@@ -427,6 +427,11 @@ inline void tick(const s::World& w, Address actor) {
             // no lock on the man.
             const bool open = p->goal.x == p->spot.x && p->goal.y == p->spot.y; // no cover was found
             if (open && go_prone && s::live_runtime(w) && ours()) go_prone(actor);
+            // The game's own Hold Position mode (the setter behind the panel button: brain, mode
+            // 0 free / 1 hold / 2 zone) keeps the squad's battle logic from walking him out again. The
+            // player switches it back with the usual button.
+            if (s::live_runtime(w) && ours())
+                s::native<void (*)(Address, int)>(0x91B980)(read<Address>(actor, 0xdc8), 1);
             release(open ? "in position, prone in the open" : "in position");
         } else if (s::free_slot(actor) && p->returns < 3 && ours()) {
             again("interrupted, sent again");

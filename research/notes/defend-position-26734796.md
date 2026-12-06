@@ -35,15 +35,25 @@ man of the selection. The placers are the local player's live humans (`brain+0x3
   The mod's tactical-infantry behaviour and the game take over (owner's decision, 2026-12-06). A man who
   found no cover is put prone on arrival through the chassis posture setter (vtable slot `+0x170`, as
   hit-the-dirt does), so nobody is left standing.
+- On arrival he is also put on the game's Hold Position mode through its own setter, `0x91B980(brain,
+  mode)` (0 free, 1 hold, 2 zone; it rewrites `brain+0x398` bits 12..13 and deactivates the active
+  child, as described for the old build under O-MOVE-MODE `0x903140`). Found in this build by its code
+  shape: `mov r8d,[rcx+0x398]; shr 12; and 3; cmp edx; ...; and eax,0x3000; mov [rcx+0x398],eax`.
+  Without it, men already engaging an enemy are walked out of cover by the squad's battle logic within
+  seconds. The player's move orders still work, and the usual button switches the mode back.
 - A walk that ends elsewhere with the man idle is tried again (three times); one that ends because he
   has another order (the player's) ends the post.
 - Men under Direct Control, inhibited, downed or otherwise failing `ai_support::autonomous` are never
   ordered.
 
 ## Checked in the sandbox
-With no enemy known: line beside sandbags and a fence, all 12 men sent to cover, still there after 50 s
-selected and a further 30 s deselected. Open field: men prone on the line. Not checked since the lock was
-removed: the same with the men already engaging an enemy.
+- No enemy known: line beside sandbags and a fence, all 12 men sent to cover, still there after 50 s
+  selected and a further 30 s deselected. Open field: men prone on the line.
+- Men engaging an enemy, with Hold Position set on arrival: 12 sent to cover, at or beside the sandbags
+  and fence after 55 s (a few kneeling or standing to fire next to their cover), then a far move order
+  obeyed by all selected men. Without Hold Position the same run left about five men standing in the open.
+- Barn (single storey, no roof), line drawn across it, before Hold Position was added: nobody went
+  inside; the men lined up in front of its sandbag wall. Indoor positions and upper floors: not tested.
 
 ## Findings kept for later (not used by the code now)
 - An earlier version held the men at their posts. In contact the game's squad battle logic re-orders
