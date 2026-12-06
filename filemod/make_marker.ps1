@@ -1,19 +1,19 @@
 <#
 .SYNOPSIS
-  Draws the ground "facing" arrow for the Defend position marker: a 256x256 32-bit TGA, transparent except
-  for a chevron-headed arrow that starts near the middle and points to the right edge (texture +X).
-  Original artwork; used by src/defend_arrow.ebm.
+  Draws the ground marker for Defend position: a faint disc with a bright ring, as a 512x512 32-bit TGA.
+  Original artwork; used by src/defend_ring.ebm.
+  It carries no facing arrow on purpose: a ground decal does not turn with the entity (checked in game),
+  so a drawn arrow would always point the same way. While dragging, the game shows its own small arrow.
 #>
 param([Parameter(Mandatory)][string]$OutFile)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
-$n = 256
+$n = 512; $c = 256; $r = 240
 $bmp = New-Object Drawing.Bitmap($n, $n, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
 $g = [Drawing.Graphics]::FromImage($bmp); $g.SmoothingMode = 'AntiAlias'; $g.Clear([Drawing.Color]::Transparent)
-$ink = [Drawing.Color]::FromArgb(235, 240, 232, 205)
-$pen = New-Object Drawing.Pen($ink, 12); $pen.StartCap = 'Round'; $pen.EndCap = 'Round'; $pen.LineJoin = 'Round'
-$g.DrawLine($pen, 150, 128, 232, 128)                                                        # shaft
-$g.DrawLines($pen, [Drawing.Point[]]@((New-Object Drawing.Point(204, 96)), (New-Object Drawing.Point(238, 128)), (New-Object Drawing.Point(204, 160))))   # head
+function New-Ink([int]$alpha) { [Drawing.Color]::FromArgb($alpha, 240, 232, 205) }
+$g.FillEllipse((New-Object Drawing.SolidBrush (New-Ink 34)), $c - $r, $c - $r, 2 * $r, 2 * $r)        # disc
+$g.DrawEllipse((New-Object Drawing.Pen((New-Ink 225), 6)), $c - $r, $c - $r, 2 * $r, 2 * $r)          # ring
 $g.Dispose()
 $out = New-Object 'byte[]' (18 + $n * $n * 4)
 $out[2] = 2; $out[12] = $n -band 255; $out[13] = $n -shr 8; $out[14] = $n -band 255; $out[15] = $n -shr 8; $out[16] = 32; $out[17] = 8

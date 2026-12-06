@@ -16,8 +16,8 @@
       interface/action/fortify.set               vanilla + src/fortify.append.set  (the action)
       set/panel_control/right_special.set        vanilla + button in the empty slot (column 2, row 2)
       set/breed/presets/perks/skills.inc         vanilla + "defend_position" in the basic fortification list
-      entity/service/pointer/defend_zone*.def    from src; .mdl copied from vanilla medic_zone.mdl
-      entity/service/pointer/defend_arrow.ebm    from src; defend_arrow.tga drawn by make_arrow.ps1
+      entity/service/pointer/defend_zone.def     from src; .mdl copied from vanilla medic_zone.mdl
+      entity/service/pointer/defend_ring.ebm     from src; defend_ring.tga drawn by make_marker.ps1
       interface/scene/panel_control/defend_position_NN.tga   our icon, drawn by make_icon.ps1
 #>
 param(
@@ -97,15 +97,15 @@ Assert-Balanced 'skills.inc' $skills
 Write-Out 'set\breed\presets\perks\skills.inc' $latin1.GetBytes($skills)
 
 # 4. The marker entities
-foreach ($f in 'defend_zone.def', 'defend_zone_vis.def') {
+foreach ($f in @('defend_zone.def')) {
     $t = Get-Crlf (Join-Path $src $f)
     Assert-Balanced $f $t
     Write-Out "entity\service\pointer\$f" $latin1.GetBytes($t)
 }
 Write-Out 'entity\service\pointer\defend_zone.mdl' (Read-PakBytes 'entity\entity.pak' 'service/pointer/medic_zone.mdl')
-# The facing arrow shown on the ground: a text sprite definition plus a texture we draw ourselves.
-Write-Out 'entity\service\pointer\defend_arrow.ebm' $latin1.GetBytes((Get-Crlf (Join-Path $src 'defend_arrow.ebm')))
-& (Join-Path $PSScriptRoot 'make_arrow.ps1') -OutFile (Join-Path $res 'entity\service\pointer\defend_arrow.tga')
+# The ring with facing arrow shown on the ground: a text sprite definition plus a texture we draw.
+Write-Out 'entity\service\pointer\defend_ring.ebm' $latin1.GetBytes((Get-Crlf (Join-Path $src 'defend_ring.ebm')))
+& (Join-Path $PSScriptRoot 'make_marker.ps1') -OutFile (Join-Path $res 'entity\service\pointer\defend_ring.tga')
 
 # 4b. Button texts (tooltip, key-binding name). The game's texts are gettext files under localizations/.
 $potDir = Join-Path $Out 'localizations\default\interface\text'

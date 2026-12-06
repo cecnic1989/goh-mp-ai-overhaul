@@ -1,18 +1,23 @@
 
-; [GOH-AI] Defend position: a placeable marker, modelled on the vanilla "automedic" action above.
-; The drag arrow is left visible (no HideLdragArrow) so the player can set a facing.
+; [GOH-AI] Defend position: a placeable marker. Click places it; click-and-drag also sets a facing, the
+; way the vanilla foxhole action does (Rotation + AbleRotate; the game draws its own small drag arrow).
+; The marker itself is shown as the cursor preview, so what the player sees is what is placed.
 (define "defend_marker"
 	{Action "%name"
 		{Cursor "barricade"}
 		{Button}
 		{fx "flashgreen"}
-		{Entity "defend_zone_vis"}
+		{Entity "%entity"}
+		{RequireSelect}
+		{NotifySelect}
+		{Spacing 100}
+		{Rotation 0.0}
 		{AbleRotate}
-		{ScaleFromSize 10}
+		{AbleEnqueue}
 		{TerrainRestrictions %restrictions}
 		{Key "actions/%name"}
 		{Instructions
-			{install "%entity"}
+			{install "%entity" 0.0}
 		}
 	}
 )

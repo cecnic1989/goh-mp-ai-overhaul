@@ -2,19 +2,10 @@
 	{Extension "defend_zone.mdl"}
 	{props "defend_zone"}
 
-	{DecalView zone_circle	;// outer circle, about 10 m radius
-		{Sprite "automedic.ebm"
-			{Visibility 0.25}
-			{PreScaleX 1.0}
-			{PreScaleY 1.0}
-		}
-		{Layer grounddynamic}
-	}
-
-	{DecalView facing_arrow	;// points the way the marker faces (set by click-and-drag)
-		{Sprite "defend_arrow.ebm"
-			{PreScaleX 1.0}
-			{PreScaleY 1.0}
+	{DecalView zone_circle	;// ring of about 10 m radius; same scale as the vanilla medic-zone preview
+		{Sprite "defend_ring.ebm"
+			{PreScaleX 0.75}
+			{PreScaleY 0.75}
 		}
 		{ground}
 		{Layer grounddynamic}

@@ -1,7 +1,7 @@
 {bitmap
-	{Axis  916 916 }
+	{Axis  240 240 }
 	{Filtering  1 }
 	{AlphaChannel  1 }
 	{Blend  Alpha }
-	{Frame "defend_arrow.tga"}
+	{Frame "defend_ring.tga"}
 }

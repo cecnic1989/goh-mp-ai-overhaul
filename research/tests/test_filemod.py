@@ -71,9 +71,10 @@ class FileModTests(unittest.TestCase):
         self.assertTrue(built.startswith(base), "fortify.set must start with the unmodified vanilla file")
         tail = strip_comments(built[len(base):])
         self.assertRegex(tail, rf'\("defend_marker"\s+name\({ACTION}\)\s+entity\({ENTITY}\)')
-        self.assertIn(f'{{Entity "{ENTITY}_vis"}}', tail)
+        self.assertIn('{Entity "%entity"}', tail)   # the marker is its own cursor preview
         self.assertIn('{Key "actions/%name"}', tail)
         self.assertIn("{AbleRotate}", tail)
+        self.assertNotIn("ScaleFromSize", tail, "with it the drag sets a size and no facing")
         self.assertNotIn("HideLdragArrow", tail, "the drag arrow is how the player sets a facing")
         for a, b in ("{}", "()"):
             self.assertEqual(tail.count(a), tail.count(b), f"unbalanced {a}{b} in the appended action")
@@ -106,20 +107,21 @@ class FileModTests(unittest.TestCase):
 
     def test_marker_entities(self):
         zone = strip_comments(self.read(f"entity/service/pointer/{ENTITY}.def"))
-        vis = strip_comments(self.read(f"entity/service/pointer/{ENTITY}_vis.def"))
-        for text in (zone, vis):
-            self.assertIn(f'{{Extension "{ENTITY}.mdl"}}', text)
-            self.assertEqual(text.count("{"), text.count("}"))
-            # The vanilla medic zone's props and extender are hardcoded healing: the marker must not inherit them.
-            self.assertNotIn("medic_tent", text)
+        self.assertIn(f'{{Extension "{ENTITY}.mdl"}}', zone)
+        self.assertEqual(zone.count("{"), zone.count("}"))
+        # The vanilla medic zone's props and extender are hardcoded healing: the marker must not inherit them.
+        self.assertNotIn("medic_tent", zone)
         self.assertIn(f'{{props "{ENTITY}"}}', zone)
-        self.assertTrue((self.res / f"entity/service/pointer/{ENTITY}.mdl").is_file())
+        self.assertIn('{Sprite "defend_ring.ebm"', zone)
+        folder = self.res / "entity/service/pointer"
+        for name in (f"{ENTITY}.mdl", "defend_ring.ebm", "defend_ring.tga"):
+            self.assertTrue((folder / name).is_file(), name)
+        self.assertIn('{Frame "defend_ring.tga"}', (folder / "defend_ring.ebm").read_text("latin-1"))
 
     def test_entity_names_do_not_shadow_vanilla(self):
         with zipfile.ZipFile(GAME / "resource" / "entity" / "entity.pak") as z:
             names = {Path(n).stem.lower() for n in z.namelist() if n.lower().endswith(".def")}
         self.assertNotIn(ENTITY, names)
-        self.assertNotIn(f"{ENTITY}_vis", names)
 
     def test_icons_follow_the_button_name(self):
         icons = sorted(p.name for p in (self.res / "interface/scene/panel_control").glob("*.tga"))
@@ -130,7 +132,7 @@ class FileModTests(unittest.TestCase):
 
     def test_nothing_else_is_shipped(self):
         shipped = sorted(p.relative_to(self.res).as_posix() for p in self.res.rglob("*") if p.is_file())
-        self.assertEqual(len(shipped), 12, shipped)
+        self.assertEqual(len(shipped), 11, shipped)
 
 
 if __name__ == "__main__":
