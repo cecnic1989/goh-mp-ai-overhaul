@@ -1,0 +1,19 @@
+; [GOH-AI] Line marker for "defend_line".
+; "pointer" is the bone of the vanilla medic_zone.mdl; the placement volume in defend_line.def hangs on it.
+; "line" carries our own flat mesh (drawn by make_line.ps1), lifted a little off the ground. The mesh runs
+; along the entity's +X, which the action's {Rotation -90} points along the drag.
+{Skeleton
+	{bone "basis"
+		{bone "pointer"
+			{Orientation
+				0	0	1
+				0	-1	0
+				1	0	0
+			}
+		}
+		{bone "line"
+			{Position 0 0 4}
+			{VolumeView "defend_line.ply"}
+		}
+	}
+}

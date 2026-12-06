@@ -44,7 +44,7 @@ struct Scene {
 };
 unsigned found(const s::World& w) {
     unsigned n = 0;
-    dp::scan(w, [&](Address) { ++n; });
+    dp::scan(w, [&](Address, dp::Kind) { ++n; });
     return n;
 }
 } // namespace
@@ -60,6 +60,10 @@ int main() {
     assert(found(scene.world(105)) == 0);
     assert(found(scene.world(115)) == 1 && dp::stat_markers_seen == 1);
     assert(found(scene.world(200)) == 0);
+    scene.add("defend_line"); // the other kind of marker
+    assert(found(scene.world(250)) == 1);
+    assert(dp::kind_of("defend_line") == dp::Kind::line && dp::kind_of("defend_zone") == dp::Kind::around &&
+           dp::kind_of("sandbag") == dp::Kind::none);
     scene.add("defend_zone_vis"); // a longer name is not the marker
     assert(found(scene.world(300)) == 0);
 
@@ -71,7 +75,7 @@ int main() {
     // More live markers than the table holds: the surplus is ignored, never reported again and again.
     for (unsigned i = 0; i < 40; ++i)
         scene.add("defend_zone");
-    assert(found(scene.world(500)) == 31); // 32 slots, one already taken by the live marker above
+    assert(found(scene.world(500)) == 30); // 32 slots, two already taken by the live markers above
     assert(found(scene.world(600)) == 0);
     // When remembered markers disappear, their slots are reused for the ones that were waiting.
     for (std::size_t i = 4; i < 8; ++i)
@@ -94,6 +98,33 @@ int main() {
         at_zero += found(paused.world(0));
     assert(at_zero == 0);
     assert(found(paused.world(15)) == 1);
+
+    // The drag's length is read from the marker's world bounding box, corrected for its turn.
+    {
+        Entity marker("defend_zone", 900);
+        alignas(16) unsigned char box[0x40]{};
+        const Address box_ptr = reinterpret_cast<Address>(box);
+        std::memcpy(marker.bytes + 0x5A8, &box_ptr, sizeof box_ptr);
+        const auto place = [&](float half) {
+            const float lo[3] = {100.f - half, 200.f - half, -5.f}, hi[3] = {100.f + half, 200.f + half, 9.f};
+            const float pos[3] = {100.f, 200.f, 0.f};
+            std::memcpy(box + 0x08, lo, sizeof lo);
+            std::memcpy(box + 0x14, hi, sizeof hi);
+            std::memcpy(marker.bytes + 0x74, pos, sizeof pos);
+        };
+        const auto near_value = [](float a, float b) { return std::fabs(a - b) < .002f; };
+        place(dp::unscaled_side / 2);
+        assert(near_value(dp::drag_scale(marker.ptr(), 0.f), 1.f));
+        place(dp::unscaled_side);
+        assert(near_value(dp::drag_scale(marker.ptr(), 1.5708f), 2.f));
+        place(dp::unscaled_side / 2 * 1.41421f); // a square turned 45 degrees fills a wider box
+        assert(near_value(dp::drag_scale(marker.ptr(), .7854f), 1.f));
+        const float off[3] = {5000.f, 200.f, 0.f}; // a box that does not contain the marker is not its box
+        std::memcpy(marker.bytes + 0x74, off, sizeof off);
+        assert(dp::drag_scale(marker.ptr(), 0.f) == 0.f);
+        Entity bare("defend_zone", 901);
+        assert(dp::drag_scale(bare.ptr(), 0.f) == 0.f);
+    }
 
     std::puts("Defend position stage 0: marker scan fixtures passed.");
     return 0;

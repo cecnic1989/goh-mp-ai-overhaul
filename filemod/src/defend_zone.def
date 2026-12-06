@@ -1,8 +1,8 @@
-{game_entity	;// [GOH-AI] marker placed by the "defend_position" action. No gameplay effect of its own.
+{game_entity	;// [GOH-AI] marker placed by the "defend_around" action. No gameplay effect of its own.
 	{Extension "defend_zone.mdl"}
 	{props "defend_zone"}
 
-	{DecalView zone_circle	;// ring of about 10 m radius; same scale as the vanilla medic-zone preview
+	{DecalView selection_circle	;// ring of about 10 m radius; same scale as the vanilla medic-zone preview
 		{Sprite "defend_ring.ebm"
 			{PreScaleX 0.75}
 			{PreScaleY 0.75}
@@ -11,10 +11,11 @@
 		{Layer grounddynamic}
 	}
 
-	; Explicit placement size, independent of the rendered decal.
+	; A 364 x 364 square, as in the vanilla medic_zone_vis preview. Its size sets how large the game draws
+	; the marker while the drag is held, and the DLL reads the drag's length from its bounding box.
 	{Volume "placement_size"
 		{Bone "pointer"}
-		{Box 14 1836 1836}
+		{Box 4 364 364}
 		{Position 5 0 0}
 		{Material "misc"}
 		{Density 0}

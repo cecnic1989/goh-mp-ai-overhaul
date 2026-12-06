@@ -1,25 +1,28 @@
 
-; [GOH-AI] Defend position: a placeable marker. Click places it; click-and-drag also sets a facing, the
-; way the vanilla foxhole action does (Rotation + AbleRotate; the game draws its own small drag arrow).
-; The marker itself is shown as the cursor preview, so what the player sees is what is placed.
+; [GOH-AI] Defend orders: two placeable markers that the AI Overhaul DLL reads.
+;   defend_line    press at one end of the line to hold, drag to the other end, release.
+;   defend_around  click the centre of an all-round position; drag outward to set its radius.
+; A click places the marker; press-and-drag also turns it toward the drag (AbleRotate) and scales it by
+; the drag's length (ScaleFromSize, as the vanilla medic zone does). The DLL reads spot, direction and
+; length from the placed marker. The marker is its own cursor preview.
+; Rotation -90 makes the marker's own +X axis point along the drag (measured in game: with 0 it points
+; a quarter turn off).
 (define "defend_marker"
 	{Action "%name"
 		{Cursor "barricade"}
 		{Button}
 		{fx "flashgreen"}
 		{Entity "%entity"}
-		{RequireSelect}
-		{NotifySelect}
-		{Spacing 100}
-		{Rotation 0.0}
+		{Rotation %rotation}
 		{AbleRotate}
-		{AbleEnqueue}
+		{ScaleFromSize 10}
 		{TerrainRestrictions %restrictions}
 		{Key "actions/%name"}
 		{Instructions
-			{install "%entity" 0.0}
+			{install "%entity" %rotation}
 		}
 	}
 )
 
-("defend_marker"	name(defend_position) entity(defend_zone) restrictions("water") )
+("defend_marker"	name(defend_line)	entity(defend_line)	rotation(-90.0)	restrictions("water") )
+("defend_marker"	name(defend_around)	entity(defend_zone)	rotation(-90.0)	restrictions("water") )

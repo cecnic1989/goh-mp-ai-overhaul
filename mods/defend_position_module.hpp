@@ -4,10 +4,13 @@
 #include <array>
 #include <cmath>
 
-// Defend position, stage 0: a read-only probe. The companion file mod (filemod/) lets the player place a
-// "defend_zone" marker entity. This probe finds new markers and logs what the DLL can read from them, so
-// the next stage knows whether position, facing and the placing squad are available. It changes nothing
-// in the game and only runs when the log level is verbose.
+// Defend position, stage 0: a read-only probe. The companion file mod (filemod/) lets the player place
+// two kinds of marker entity: "defend_line" (a line to hold) and "defend_zone" (an all-round position).
+// This probe finds new markers and logs what the DLL can read from them: kind, spot, the direction and
+// length of the placing drag, and a first guess at the placing squad. The marker's own +X axis points
+// along the drag (the action's Rotation -90), so the drag runs along (cos yaw, sin yaw) in the world.
+// A plain click reads the same as a scale-1 drag at yaw 0: the next stage must choose a rule for that.
+// The probe changes nothing in the game and only runs when the log level is verbose.
 namespace goh::defend_position {
 namespace s = ai_support;
 using runtime::Address;
@@ -15,7 +18,13 @@ using runtime::Byte;
 using runtime::Tick;
 using s::read;
 
-inline constexpr std::string_view marker_name = "defend_zone";
+enum class Kind { none, line, around };
+// Entity names, also each entity's {props} tag (filemod/src/defend_line.def, defend_zone.def).
+inline constexpr char line_name[] = "defend_line";
+inline constexpr char around_name[] = "defend_zone";
+inline Kind kind_of(std::string_view entity_name) {
+    return entity_name == line_name ? Kind::line : entity_name == around_name ? Kind::around : Kind::none;
+}
 inline std::atomic<unsigned> stat_markers_seen{};
 
 namespace detail {
@@ -43,11 +52,12 @@ inline bool remember(Address e) {
     return true;
 }
 inline bool has_prop(Address e) {
-    return s::tag(s::span(read<Address>(e, 0x548), 0x330), marker_name.data());
+    const auto props = s::span(read<Address>(e, 0x548), 0x330);
+    return s::tag(props, line_name) || s::tag(props, around_name);
 }
 // A first guess at "who placed it": user-controlled humans for which native 0x91B190 is true when the
 // marker is first seen. Unreliable on two counts: other modules read that native as "locked" or
-// "loaded", and the marker is seen up to half a second (or, if queued, much longer) after the order.
+// "loaded", and the marker is seen up to half a second after it is placed.
 inline void count_selected(const s::World& w, unsigned& selected, unsigned& owner_mask) {
     s::actors(w, [&](Address a) {
         if (!(read<Byte>(a, 0x30) & 4)) return;
@@ -58,8 +68,34 @@ inline void count_selected(const s::World& w, unsigned& selected, unsigned& owne
         if (const unsigned o = s::owner(a); o < 18) owner_mask |= 1u << o;
     });
 }
-inline void report(const s::World& w, Address e) {
+} // namespace detail
+
+// The drag that placed the marker also scales it (action keyword ScaleFromSize). The scale is not in the
+// entity's own transform; it shows in the world bounding box of its placement volume: a square of
+// `unscaled_side` units (the Box in filemod/src/defend_*.def plus a margin the engine adds), axis-aligned,
+// reached through the pointer at +0x5A8 (min at +8, max at +0x14). Returns 1 for an undragged marker, 0
+// if unreadable. Whether the margin grows with the scale is not settled: if it does not, results away
+// from 1 are off by up to about 5 percent.
+inline constexpr float box_side = 364.f; // research/tests/test_filemod.py holds the .def files to this
+inline constexpr float unscaled_side = box_side + 20.f;
+inline float drag_scale(Address e, float yaw_rad) {
+    const auto box = read<Address>(e, 0x5A8);
+    if (!runtime::is_plausible_ptr(box)) return 0.f;
+    const auto lo = read<s::Vec3>(box, 0x08), hi = read<s::Vec3>(box, 0x14);
+    const auto p = s::pos(e);
+    const float wx = hi.x - lo.x, wy = hi.y - lo.y;
+    const float turn = std::fabs(std::cos(yaw_rad)) + std::fabs(std::sin(yaw_rad));
+    const bool inside = p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y;
+    if (!auto_smoke::finite(lo) || !auto_smoke::finite(hi) || !(wx > 0.f) || !(wy > 0.f) || !inside ||
+        std::fabs(wx - wy) > .02f * wx)
+        return 0.f;
+    return wx / (turn * unscaled_side);
+}
+
+namespace detail {
+inline void report(const s::World& w, Address e, Kind kind) {
     const auto m = read<std::array<float, 12>>(e, 0x50); // 3x3 rotation, then the position (+0x74)
+    const float yaw = std::atan2(m[1], m[0]);
     const bool live = s::live_runtime(w);
     unsigned selected = 0, owner_mask = 0;
     if (live) count_selected(w, selected, owner_mask);
@@ -68,13 +104,15 @@ inline void report(const s::World& w, Address e) {
         exts.valid(sizeof(Address), 1024) ? static_cast<long long>((exts.end - exts.first) / sizeof(Address)) : -1;
     const unsigned local_player = live ? read<Byte>(w.base, runtime::table().glob.local_player) : 0u;
     log::write(log::Level::verbose,
-               "DEFEND-PROBE marker #%u ptr=0x%llx id=%u flags30=0x%02x flags38=0x%x yaw_deg=%.1f "
+               "DEFEND-PROBE marker #%u kind=%s ptr=0x%llx id=%u flags30=0x%02x flags38=0x%x yaw_deg=%.1f "
                "m=[%.3f %.3f %.3f | %.3f %.3f %.3f | %.3f %.3f %.3f] pos=(%.1f %.1f %.1f) "
-               "prop=%d extenders=%lld selected_humans=%u owner_mask=0x%x local_player=%u",
-               stat_markers_seen.load(), static_cast<unsigned long long>(e), read<unsigned>(e, 0xC0),
+               "drag_scale=%.3f prop=%d extenders=%lld selected_humans=%u owner_mask=0x%x local_player=%u",
+               stat_markers_seen.load(), kind == Kind::line ? "line" : "around",
+               static_cast<unsigned long long>(e), read<unsigned>(e, 0xC0),
                static_cast<unsigned>(read<Byte>(e, 0x30)), read<unsigned>(e, 0x38),
-               std::atan2(m[1], m[0]) * 57.29578f, m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10],
-               m[11], has_prop(e) ? 1 : 0, ext_count, selected, owner_mask, local_player);
+               yaw * 57.29578f, m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11],
+               static_cast<double>(drag_scale(e, yaw)), has_prop(e) ? 1 : 0, ext_count, selected, owner_mask,
+               local_player);
 }
 } // namespace detail
 
@@ -84,7 +122,7 @@ inline void reset() {
     detail::known_count = 0;
     stat_markers_seen = 0;
 }
-// Finds markers not seen before and passes each to `found`. Scans at most twice a second of game time.
+// Finds markers not seen before and passes each, with its kind, to `found`. Scans at most twice a second of game time.
 template <class Found> inline void scan(const s::World& w, Found found) {
     namespace d = detail;
     const auto current = s::entity_scene(w);
@@ -95,13 +133,14 @@ template <class Found> inline void scan(const s::World& w, Found found) {
     if (!current || w.now - d::last_scan < w.duration(.5f)) return;
     d::last_scan = w.now;
     s::entities(w, [&](Address e) {
-        if (s::native_string(e + 0xF0) != marker_name || d::is_known(e) || !d::remember(e)) return;
+        const auto kind = kind_of(s::native_string(e + 0xF0));
+        if (kind == Kind::none || d::is_known(e) || !d::remember(e)) return;
         ++stat_markers_seen;
-        found(e);
+        found(e, kind);
     });
 }
 // Call from the serial actor callback.
 inline void probe(const s::World& w) {
-    if (log::enabled(log::Level::verbose)) scan(w, [&](Address e) { detail::report(w, e); });
+    if (log::enabled(log::Level::verbose)) scan(w, [&](Address e, Kind kind) { detail::report(w, e, kind); });
 }
 } // namespace goh::defend_position

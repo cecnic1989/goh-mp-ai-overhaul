@@ -2,18 +2,34 @@ msgid ""
 msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 
-msgctxt "actionbar/defend_position"
-msgid "Defend position"
+msgctxt "actionbar/defend_line"
+msgid "Defend line"
 msgstr ""
 
-msgctxt "actionbar/defend_position/usage"
-msgid "After clicking this button, click on the ground to defend that area all round, or click and drag to defend it facing the direction you drag."
+msgctxt "actionbar/defend_line/usage"
+msgid "After clicking this button, press at one end of the line to hold, drag to the other end and release. The selected squads spread along it and face away from where they came from."
 msgstr ""
 
-msgctxt "options/keys/actions/defend_position"
-msgid "Defend position"
+msgctxt "options/keys/actions/defend_line"
+msgid "Defend line"
 msgstr ""
 
-msgctxt "options/keys/actions/defend_position#desc"
-msgid "Place a marker for the selected squads to defend"
+msgctxt "options/keys/actions/defend_line#desc"
+msgid "Draw a line for the selected squads to defend"
+msgstr ""
+
+msgctxt "actionbar/defend_around"
+msgid "Defend all-round"
+msgstr ""
+
+msgctxt "actionbar/defend_around/usage"
+msgid "After clicking this button, click the centre of the position to defend in all directions. Drag outward to hold a wider area."
+msgstr ""
+
+msgctxt "options/keys/actions/defend_around"
+msgid "Defend all-round"
+msgstr ""
+
+msgctxt "options/keys/actions/defend_around#desc"
+msgid "Place an all-round position for the selected squads to defend"
 msgstr ""
