@@ -57,6 +57,22 @@ man of the selection. The placers are the local player's live humans (`brain+0x3
 - Barn (single storey, no roof), line drawn across it, before Hold Position was added: nobody went
   inside; the men lined up in front of its sandbag wall. Indoor positions and upper floors: not tested.
 
+## Buildings (checked 2026-12-06, stock 2- and 3-storey houses placed in the sandbox, no enemy)
+- The cover search offers places outside the walls and inside on the ground floor (kinds 1/2/3 corners,
+  6/7 hide, 4 windows, 8). It offered no upper-floor place in about 8,000 dumped candidates.
+- The cover descriptor carries no height or floor: `+0x00` kind, `+0x04` group, `+0x10` xy, `+0x18`
+  owner entity id, `+0x1C` owner-local xy, `+0x38..+0x44` cover edge endpoints, `+0x80` score.
+- Men sent upstairs by the player's own right-click stood at z 84.2 and 147.6 (ground floor 20). Their
+  resident descriptors differ from search candidates (owner -1, `+0x30` = 0x00130001) and are identical
+  across floors apart from the occupant: upper windows are probably reached by another order.
+- Line 3 m south of the 3-storey house: 6 or 7 men inside on the ground floor behind the wall, one
+  behind a cart. Line through the 2-storey house: all 7 inside on the ground floor, two at windows.
+  Line beside the house with the front on its far side: 11 standing along the shielded walls, one inside.
+- Open: men already in upstairs windows are not autonomous, so their post lapses after 15 s while
+  still taking a spot on the line; in one run 3 of 11 men left within 10 s of arriving (not
+  reproduced, cause unknown); wall cover is standing cover; claims and arrival are 2D; no run with a
+  live enemy; no known way to order a man to an upper floor from the DLL.
+
 ## Findings kept for later (not used by the code now)
 - An earlier version held the men at their posts. In contact the game's squad battle logic re-orders
   men within seconds (MoveToCover `vt 0x1109C60`, move `vt 0x110C810`, or formation following with a
