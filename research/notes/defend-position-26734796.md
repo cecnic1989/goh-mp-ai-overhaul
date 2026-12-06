@@ -68,8 +68,14 @@ man of the selection. The placers are the local player's live humans (`brain+0x3
 - Line 3 m south of the 3-storey house: 6 or 7 men inside on the ground floor behind the wall, one
   behind a cart. Line through the 2-storey house: all 7 inside on the ground floor, two at windows.
   Line beside the house with the front on its far side: 11 standing along the shielded walls, one inside.
-- Open: men already in upstairs windows are not autonomous, so their post lapses after 15 s while
-  still taking a spot on the line; in one run 3 of 11 men left within 10 s of arriving (not
+- Men the mod may not order at placement (`s::autonomous` false: always so in an upstairs window,
+  about 4 percent of samples on the ground) no longer leave gaps: the orderable fighters share the
+  whole line, the others get spots spread along the same line and take them only if they become free
+  within 15 s. Checked: 7 of 10 men upstairs, the 3 outside were spread over the full line
+  (`ready=3`), the 7 lapsed and stayed in their windows.
+- With a live enemy (south-east, 70 m), line 3 m south of the 3-storey house: 11 posts, all in
+  position, nobody walked off in 90 s; four stood in the courtyard corner, the rest inside.
+- Open: in one run 3 of 11 men left within 10 s of arriving (not
   reproduced, cause unknown); wall cover is standing cover; claims and arrival are 2D; no run with a
   live enemy; no known way to order a man to an upper floor from the DLL.
 

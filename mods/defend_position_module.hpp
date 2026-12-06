@@ -250,13 +250,21 @@ inline void assign(const s::World& w, Address e, Kind kind) {
         std::stable_partition(men.begin(), men.begin() + n, [](Address a) { return !(is_medic && is_medic(a)); });
     unsigned fighters = static_cast<unsigned>(fighters_end - men.begin());
     if (!fighters) fighters = n; // medics only: they hold the position themselves
+    // Men the mod may not order right now (in an upstairs window, under direct control, busy for a
+    // moment) may never walk. The others share the whole line between them, so nobody leaves a gap;
+    // the late ones get spots spread along the same line and take them if they become free in time.
+    const auto ready_end = std::stable_partition(men.begin(), men.begin() + fighters, [&](Address a) {
+        return !s::live_runtime(w) || s::autonomous(a, false);
+    });
+    unsigned ready = static_cast<unsigned>(ready_end - men.begin());
+    if (!ready) ready = fighters;
 
     const auto m = read<std::array<float, 9>>(e, 0x50);
     const float yaw = std::atan2(m[1], m[0]);
     const s::Vec3 origin = s::pos(e), dir{std::cos(yaw), std::sin(yaw), 0};
     const float found = drag_scale(e, yaw), scale = found > 0.f ? found : 1.f, metre = w.length;
     const float reach =
-        kind == Kind::line ? scale * drag_metres(kind) * metre : policy::ring_radius(scale, fighters, metre);
+        kind == Kind::line ? scale * drag_metres(kind) * metre : policy::ring_radius(scale, ready, metre);
     // The front: towards the enemy the men are engaging; with none known, away from where they come from.
     const s::Vec3 mid = kind == Kind::line ? policy::along(origin, dir, reach / 2) : origin;
     s::Vec3 from{sum.x / static_cast<float>(n), sum.y / static_cast<float>(n), 0};
@@ -269,10 +277,12 @@ inline void assign(const s::World& w, Address e, Kind kind) {
     std::array<bool, max_men> used{};
     for (unsigned k = 0; k < n; ++k) {
         s::Vec3 spot;
-        unsigned first = 0, last = fighters;
+        unsigned first = 0, last = ready;
         if (k < fighters) {
-            spot = kind == Kind::line ? policy::line_spot(origin, dir, reach, k, fighters)
-                                      : policy::ring_spot(origin, reach, k, fighters);
+            if (k >= ready) first = ready, last = fighters;
+            const unsigned i = k - first, of = last - first;
+            spot = kind == Kind::line ? policy::line_spot(origin, dir, reach, i, of)
+                                      : policy::ring_spot(origin, reach, i, of);
         } else { // medics: behind the middle of the line, or inside the ring
             const float back = static_cast<float>(k - fighters) * 2.f * metre;
             spot = kind == Kind::line ? policy::along(mid, front, -8.f * metre - back)
@@ -304,8 +314,8 @@ inline void assign(const s::World& w, Address e, Kind kind) {
         ++stat_posts;
     }
     log::write(log::Level::verbose,
-               "DEFEND-ASSIGN kind=%s men=%u fighters=%u reach=%.1f metre=%.2f posts=%u enemy_seen_by=%u at=(%.0f %.0f)",
-               kind == Kind::line ? "line" : "around", n, fighters, static_cast<double>(reach),
+               "DEFEND-ASSIGN kind=%s men=%u fighters=%u ready=%u reach=%.1f metre=%.2f posts=%u enemy_seen_by=%u at=(%.0f %.0f)",
+               kind == Kind::line ? "line" : "around", n, fighters, ready, static_cast<double>(reach),
                static_cast<double>(metre), post_count, sightings, static_cast<double>(enemy.x),
                static_cast<double>(enemy.y));
 }
