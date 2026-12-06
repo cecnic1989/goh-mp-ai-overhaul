@@ -10,11 +10,12 @@
                    then position normal uv per vertex, "INDX" count then 16-bit indices.
   defend_line.dds  512 x 64, uncompressed 32-bit with alpha. U runs along the line.
 .PARAMETER Length
-  Length in game units of the line at marker scale 1, measured in game to match the drag.
+  Length in game units of the line at marker scale 1: the action scales the marker by one for every
+  10 m of drag (ScaleFromSize 10), and 1 m is 20 units.
 #>
 param(
     [Parameter(Mandatory)][string]$OutDir,
-    [single]$Length = 307,
+    [single]$Length = 200,
     [single]$HalfWidth = 14
 )
 $ErrorActionPreference = 'Stop'

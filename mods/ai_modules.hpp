@@ -80,6 +80,8 @@ struct Stats {
     std::uint32_t cooldown_cover{};
     std::uint32_t obj_pursue{};
     std::uint32_t obj_cap{};
+    std::uint32_t defend_posts{};
+    std::uint32_t defend_moves{};
     std::uint32_t fast_swaps{}, missile_holds{}, squad_ammo{}, squad_bandages{}, scavenge{};
     std::uint32_t heal{}, burn{}, kit{}, window{}, stance{}, reload{}, board{}, eligible{};
     std::uint32_t allegiance_veto{}, towed_gun_suppress{};

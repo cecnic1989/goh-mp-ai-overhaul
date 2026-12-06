@@ -7,7 +7,7 @@
 //   - Crush scanner and root hazard arbitration (3 hooks)
 //   - Engine fixes (8 hooks) and lull reloading
 //   - Tactical Objectives: Pursue & Cap (0 extra hooks)
-//   - Defend position: stage-0 marker probe, verbose log only (0 hooks)
+//   - Defend position: player-placed defend markers send the selected men to posts (0 hooks)
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -75,6 +75,10 @@ bool stage_hooks(runtime::Address base, const char* sha, HookCreateFn create, Ho
 void on_hooks_enabled(runtime::Address base) {
     tactical_objectives::reset();
     defend_position::reset();
+    defend_position::is_medic = auto_medic::is_medic_actor;
+    defend_position::cover_order = tactical_infantry::defend_cover_order;
+    coord::instance().register_provider(coord::Module::defend_position, coord::Priority::defend_position,
+                                        defend_position::posted);
     const runtime::Address master_ptr = runtime::read<runtime::Address>(base, runtime::table().glob.master_client);
     const runtime::Byte local_pl = runtime::read<runtime::Byte>(base, runtime::table().glob.local_player);
     const auto route = auto_smoke::vehicle::vehicle_control_route(base, master_ptr, local_pl);
@@ -143,7 +147,10 @@ void with_actor_quant(runtime::Address actor, ActorQuantNextFn next, void* ctx) 
         return ai_support::resolve(world, support_actor_id) && runtime::actor_ai_allowed(actor);
     };
     if (!present()) return;
-    defend_position::probe(world);
+    if (config::active().modules.defend_position) {
+        defend_position::tick(world, actor);
+        if (!present()) return;
+    }
     if (config::active().modules.hit_the_dirt && (runtime::read<runtime::Byte>(actor, 0x30) & 4)) {
         hit_the_dirt::on_human_post_quant(world, actor);
         if (!present()) return;
@@ -199,6 +206,8 @@ Stats snapshot_stats() noexcept {
     s.cooldown_cover = tactical_infantry::stat_cooldown_cover.load(std::memory_order_relaxed);
     s.obj_pursue = tactical_objectives::stat_pursues();
     s.obj_cap = tactical_objectives::stat_caps();
+    s.defend_posts = defend_position::stat_posts.load(std::memory_order_relaxed);
+    s.defend_moves = defend_position::stat_moves.load(std::memory_order_relaxed);
     s.fast_swaps = combat_logistics::stat_fast_swaps;
     s.missile_holds = combat_logistics::stat_missile_holds;
     s.squad_ammo = squad_logistics::stat_ammo;

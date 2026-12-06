@@ -267,6 +267,8 @@ inline std::string number(double v) {
     F(cooldown_cover)        \
     F(obj_pursue)            \
     F(obj_cap)               \
+    F(defend_posts)          \
+    F(defend_moves)          \
     F(fast_swaps)            \
     F(missile_holds)         \
     F(squad_ammo)            \

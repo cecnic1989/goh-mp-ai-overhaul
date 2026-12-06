@@ -1,4 +1,4 @@
-// Defend position, stage 0: offline fixture for the marker scan (discovery, de-duplication, throttle, reset).
+// Defend position: offline fixture for the marker scan, the drag length and the post policy.
 #include "../../mods/defend_position_module.hpp"
 #include <cassert>
 #include <cstdio>
@@ -73,31 +73,37 @@ int main() {
     assert(found(scene.world(400)) == 1);
 
     // More live markers than the table holds: the surplus is ignored, never reported again and again.
-    for (unsigned i = 0; i < 40; ++i)
+    for (unsigned i = 0; i < 600; ++i)
         scene.add("defend_zone");
-    assert(found(scene.world(500)) == 30); // 32 slots, two already taken by the live markers above
+    assert(found(scene.world(500)) == 510); // 512 slots, two already taken by the live markers above
     assert(found(scene.world(600)) == 0);
     // When remembered markers disappear, their slots are reused for the ones that were waiting.
     for (std::size_t i = 4; i < 8; ++i)
         std::memset(reinterpret_cast<void*>(scene.list[i] + 0x30), 0, 1);
     assert(found(scene.world(700)) == 4);
 
-    // Time running backwards (a reload) and a new scene both start afresh.
+    // A new scene and time running backwards (a reload) both start afresh, and the markers already on
+    // the ground then are old orders: remembered, never reported.
     Scene small;
     small.add("defend_zone");
-    assert(found(small.world(800)) == 1 && dp::stat_markers_seen == 1);
+    assert(found(small.world(800)) == 0 && dp::stat_markers_seen == 0);
+    small.add("defend_line");
+    assert(found(small.world(900)) == 1);
     assert(found(small.world(10)) == 0); // reset, but 10 ticks is inside the first half second
-    assert(found(small.world(20)) == 1);
+    assert(found(small.world(20)) == 0); // both are old now
+    small.add("defend_zone");
+    assert(found(small.world(40)) == 1);
 
-    // Game time standing at zero must not re-report on every call.
+    // Game time standing at zero must not scan on every call.
     dp::reset();
     Scene paused;
-    paused.add("defend_zone");
     unsigned at_zero = 0;
     for (int i = 0; i < 5; ++i)
         at_zero += found(paused.world(0));
     assert(at_zero == 0);
-    assert(found(paused.world(15)) == 1);
+    assert(found(paused.world(15)) == 0);
+    paused.add("defend_zone");
+    assert(found(paused.world(30)) == 1);
 
     // The drag's length is read from the marker's world bounding box, corrected for its turn.
     {
@@ -113,11 +119,11 @@ int main() {
             std::memcpy(marker.bytes + 0x74, pos, sizeof pos);
         };
         const auto near_value = [](float a, float b) { return std::fabs(a - b) < .002f; };
-        place(dp::unscaled_side / 2);
+        place((dp::box_side + dp::box_margin) / 2);
         assert(near_value(dp::drag_scale(marker.ptr(), 0.f), 1.f));
-        place(dp::unscaled_side);
+        place((dp::box_side * 2 + dp::box_margin) / 2);
         assert(near_value(dp::drag_scale(marker.ptr(), 1.5708f), 2.f));
-        place(dp::unscaled_side / 2 * 1.41421f); // a square turned 45 degrees fills a wider box
+        place((dp::box_side + dp::box_margin) / 2 * 1.41421f); // a square turned 45 degrees fills a wider box
         assert(near_value(dp::drag_scale(marker.ptr(), .7854f), 1.f));
         const float off[3] = {5000.f, 200.f, 0.f}; // a box that does not contain the marker is not its box
         std::memcpy(marker.bytes + 0x74, off, sizeof off);
@@ -126,6 +132,27 @@ int main() {
         assert(dp::drag_scale(bare.ptr(), 0.f) == 0.f);
     }
 
-    std::puts("Defend position stage 0: marker scan fixtures passed.");
+    { // where the posts go
+        namespace p = dp::policy;
+        const auto near_value = [](float a, float b) { return std::fabs(a - b) < .01f; };
+        const s::Vec3 start{100.f, 200.f, 7.f}, east{1.f, 0.f, 0.f};
+        // four men on a 80-unit line: evenly spread, half a gap in from each end, on the marker's height
+        assert(near_value(p::line_spot(start, east, 80.f, 0, 4).x, 110.f));
+        assert(near_value(p::line_spot(start, east, 80.f, 3, 4).x, 170.f));
+        assert(near_value(p::line_spot(start, east, 80.f, 3, 4).y, 200.f) && p::line_spot(start, east, 80.f, 0, 1).z == 7.f);
+        assert(near_value(p::line_spot(start, east, 80.f, 0, 1).x, 140.f)); // one man: the middle
+        // ring: first man due +X, a quarter of the men later due +Y
+        assert(near_value(p::ring_spot(start, 50.f, 0, 4).x, 150.f) && near_value(p::ring_spot(start, 50.f, 1, 4).y, 250.f));
+        // a click gives the ring as drawn, widened for many men; a drag sets it
+        assert(near_value(p::ring_radius(1.f, 2, 20.f), 100.f));                      // the ring as drawn: 5 m
+        assert(near_value(p::ring_radius(1.f, 16, 20.f), 16 * 3.f * 20.f / p::turn)); // 3 m of perimeter a man
+        assert(near_value(p::ring_radius(.5f, 16, 20.f), 50.f) && near_value(p::ring_radius(3.f, 2, 20.f), 300.f));
+        assert(dp::drag_metres(dp::Kind::line) == 10.f && dp::drag_metres(dp::Kind::around) == 5.f);
+        // the front is the side away from where the men come from
+        assert(near_value(p::front(start, east, 80.f, {140.f, 100.f, 0.f}).y, 1.f));
+        assert(near_value(p::front(start, east, 80.f, {140.f, 300.f, 0.f}).y, -1.f));
+    }
+
+    std::puts("Defend position: marker scan and post policy fixtures passed.");
     return 0;
 }

@@ -573,7 +573,7 @@ void test_actor_coordinator() {
     }
 
     static_assert(static_cast<unsigned>(Module::recrew_weapons) == 13 && static_cast<unsigned>(Module::scavenge) == 14);
-    static_assert(static_cast<unsigned>(Module::count) == 15 && static_cast<unsigned>(Priority::scavenge) == 28 &&
+    static_assert(static_cast<unsigned>(Module::count) == 16 && static_cast<unsigned>(Priority::scavenge) == 28 &&
                   static_cast<unsigned>(Priority::recrew_weapons) == 32);
     assert(c.claim(s_obj_actor, 1, Module::scavenge, Priority::scavenge, 216, 10));
     assert(!c.can_act(s_obj_actor, Module::tactical_infantry, Priority::tactical_infantry, 1, 216));

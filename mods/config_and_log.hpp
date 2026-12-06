@@ -49,6 +49,7 @@ struct ModuleToggles {
     bool tactical_infantry{true};
     bool penetration_at{true};
     bool tactical_objectives{true};
+    bool defend_position{true};
     bool tank_facing{true};
     bool engine_fixes{true};
     bool lull_reload{true};
@@ -314,6 +315,8 @@ inline Settings parse_ini(std::string_view text) {
                             m.penetration_at = detail::parse_bool(val, m.penetration_at);
                         else if (key == "tactical_objectives")
                             m.tactical_objectives = detail::parse_bool(val, m.tactical_objectives);
+                        else if (key == "defend_position")
+                            m.defend_position = detail::parse_bool(val, m.defend_position);
                         else if (key == "engine_fixes")
                             m.engine_fixes = detail::parse_bool(val, m.engine_fixes);
                         else if (key == "lull_reload")

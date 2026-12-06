@@ -2,10 +2,10 @@
 	{Extension "defend_zone.mdl"}
 	{props "defend_zone"}
 
-	{DecalView selection_circle	;// ring of about 10 m radius; same scale as the vanilla medic-zone preview
+	{DecalView selection_circle	;// ring of about 5 m radius at scale 1, the size a plain click leaves
 		{Sprite "defend_ring.ebm"
-			{PreScaleX 0.75}
-			{PreScaleY 0.75}
+			{PreScaleX 0.375}
+			{PreScaleY 0.375}
 		}
 		{ground}
 		{Layer grounddynamic}

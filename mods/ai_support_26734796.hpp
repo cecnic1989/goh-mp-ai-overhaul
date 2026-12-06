@@ -682,6 +682,15 @@ inline Address destroy_medic(Address o, unsigned f) {
 inline void discard(Address o) {
     if (o) read<Address (*)(Address, unsigned)>(read<Address>(o))(o, 1);
 }
+// Hands a fresh order to the man's brain: appended to his order queue if he has one, else set directly.
+// The caller has checked that he may take it (free_slot).
+inline void attach(Address actor, Address fresh) {
+    const auto brain = read<Address>(actor, 0xDC8), queue = read<Address>(brain, 0xF0);
+    if (queue)
+        native<Address (*)(Address, Address, int, Byte)>(0x919270)(queue, fresh, 0, 1);
+    else
+        native<void (*)(Address, Address)>(0x91DB30)(brain, fresh);
+}
 inline bool install(Address actor, Address fresh, Permit permit, OrderRef& owned) {
     if (!fresh) return false;
     if (runtime::actor_ai_allowed(actor) && free_slot(actor)) {
@@ -701,11 +710,7 @@ inline bool install(Address actor, Address fresh, Permit permit, OrderRef& owned
             slot->order.store(fresh);
             ++watched_count;
             owned = {slot, next_generation};
-            const auto brain = read<Address>(actor, 0xDC8), queue = read<Address>(brain, 0xF0);
-            if (queue)
-                native<Address (*)(Address, Address, int, Byte)>(0x919270)(queue, fresh, 0, 1);
-            else
-                native<void (*)(Address, Address)>(0x91DB30)(brain, fresh);
+            attach(actor, fresh);
             return true;
         }
     }

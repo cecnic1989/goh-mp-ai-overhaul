@@ -77,7 +77,14 @@ class FileModTests(unittest.TestCase):
         self.assertIn("{Rotation %rotation}", tail)
         self.assertIn('{install "%entity" %rotation}', tail)
         self.assertEqual(len(re.findall(r"rotation\(-90\.0\)", tail)), len(BUTTONS))
-        self.assertIn("{ScaleFromSize 10}", tail)   # the DLL turns the marker's scale back into metres
+        # The DLL turns the marker's scale back into metres: drag_metres() in the module must agree.
+        self.assertIn("{ScaleFromSize %metres}", tail)
+        hpp = (REPO / "mods/defend_position_module.hpp").read_text("utf-8")
+        line_m, around_m = re.search(r"line_metres = (\d+)\.f, around_metres = (\d+)\.f;", hpp).groups()
+        self.assertRegex(tail, rf"name\(defend_line\).*metres\({line_m}\)")
+        self.assertRegex(tail, rf"name\(defend_around\).*metres\({around_m}\)")
+        # 1 m is 20 units: the line mesh at scale 1 is as long as one unit of scale
+        self.assertIn(f"[single]$Length = {int(line_m) * 20},", (REPO / "filemod/make_line.ps1").read_text("utf-8"))
         self.assertNotIn("HideLdragArrow", tail, "the drag arrow is how the player sets a facing")
         for a, b in ("{}", "()"):
             self.assertEqual(tail.count(a), tail.count(b), f"unbalanced {a}{b} in the appended action")
