@@ -22,18 +22,30 @@
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Out,
-    [string]$SteamApps = 'C:\Program Files (x86)\Steam\steamapps'
+    # The game's install folder. Default: GOH_GAME_DIR, else the Steam library next to the Steam client.
+    [string]$GameDir = $env:GOH_GAME_DIR
 )
 $ErrorActionPreference = 'Stop'
+if (-not $GameDir) {
+    $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
+    if ($steam) { $GameDir = Join-Path $steam 'steamapps\common\Call to Arms - Gates of Hell' }
+}
+if (-not $GameDir -or -not (Test-Path (Join-Path $GameDir 'resource\gamelogic.pak'))) {
+    throw "Game not found at '$GameDir'. Pass -GameDir or set GOH_GAME_DIR to the game's install folder."
+}
 # .NET file calls resolve relative paths against the process folder, not the PowerShell location.
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 
 $src   = Join-Path $PSScriptRoot 'src'
-$game   = Join-Path $SteamApps 'common\Call to Arms - Gates of Hell\resource'
+$game   = Join-Path $GameDir 'resource'
 $res    = Join-Path $Out 'resource'
 $latin1 = [Text.Encoding]::GetEncoding(28591)
 $marker = '; [GOH-AI]'
 
+# $res is deleted and rebuilt, so make sure -Out is not the game folder or another folder holding paks.
+if ((Test-Path $res) -and (Get-ChildItem $res -Recurse -File -Filter *.pak | Select-Object -First 1)) {
+    throw "Refusing to rebuild '$res': it contains .pak files, so -Out does not look like this mod's own folder."
+}
 if (Test-Path $res) { Remove-Item $res -Recurse -Force }
 New-Item -ItemType Directory -Force $res | Out-Null
 
@@ -60,7 +72,7 @@ function Add-AfterLine([string]$text, [string]$anchor, [string]$insert, [string]
     $i = $text.IndexOf($anchor)
     if ($i -lt 0) { throw "Anchor not found for ${what}: the vanilla file changed. Anchor: $anchor" }
     $eol = $text.IndexOf("`n", $i)
-    if ($eol -lt 0) { $eol = $text.Length - 1 }
+    if ($eol -lt 0) { $text += "`r`n"; $eol = $text.Length - 1 }
     return $text.Substring(0, $eol + 1) + $insert + $text.Substring($eol + 1)
 }
 function Get-Crlf([string]$path) { ($latin1.GetString([IO.File]::ReadAllBytes($path))) -replace "`r?`n", "`r`n" }
@@ -112,6 +124,8 @@ New-Item -ItemType Directory -Force $potDir | Out-Null
 
 # 5. Our own icon, drawn by make_icon.ps1 on the button plate recovered from the stock panel icons.
 #    Set GOH_ICON_PREVIEW to a .png path to also get an enlarged picture of the four states.
+$preview = $env:GOH_ICON_PREVIEW
+if ($preview) { $preview = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($preview) }
 $stock = @{}
 $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $game 'interface\scene.pak'))
 try {
@@ -123,7 +137,7 @@ try {
         }
     }
 } finally { $zip.Dispose() }
-& (Join-Path $PSScriptRoot 'make_icon.ps1') -Icons $stock -OutDir (Join-Path $res 'interface\scene\panel_control') -PreviewPng $env:GOH_ICON_PREVIEW | Out-Null
+& (Join-Path $PSScriptRoot 'make_icon.ps1') -Icons $stock -OutDir (Join-Path $res 'interface\scene\panel_control') -PreviewPng $preview | Out-Null
 
 $count = @(Get-ChildItem $res -Recurse -File).Count
 Write-Host "File mod built: $count files in $Out"

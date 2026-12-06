@@ -38,10 +38,9 @@ class FileModTests(unittest.TestCase):
         cls.addClassCleanup(cls.tmp.cleanup)   # also runs when the build below fails
         cls.out = Path(cls.tmp.name) / "goh_ai_defend_ui"
         cls.out.mkdir()
-        steamapps = GAME.parents[1]
         done = subprocess.run(
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT),
-             "-Out", str(cls.out), "-SteamApps", str(steamapps)],
+             "-Out", str(cls.out), "-GameDir", str(GAME)],
             capture_output=True, text=True, timeout=300,
         )
         if done.returncode != 0:
