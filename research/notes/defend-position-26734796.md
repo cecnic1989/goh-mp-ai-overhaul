@@ -79,6 +79,29 @@ man of the selection. The placers are the local player's live humans (`brain+0x3
   reproduced, cause unknown); wall cover is standing cover; claims and arrival are 2D; no run with a
   live enemy; no known way to order a man to an upper floor from the DLL.
 
+## Upstairs windows (researched 2026-12-06, not used by the module yet)
+- A house is boarded like a vehicle. The player's right-click gives `eBoard` (vtable `0x110B590`), then
+  `eBindForBoard` (`0x110AFD0`), `eMoveTask` (`0x1023970`) / `eMove` (`0x110C810`), `eRotate`
+  (`0x110C760`); the man runs to the ground point under the window and is then placed at its height.
+- Factory `0x8FADC0(target entity, const eName* place, byte option)`, already in the mod as
+  `runtime::table().fn.board_order`. The game's own order had a wall piece as target
+  (`dtch_md07_pc11`), place name "16", option 0. eName from a C string: `0x564E40(this, const char*)`,
+  destructor `0x565010`; the seat pointer also works, since a seat starts with its name.
+- Places: the house entity has wall-piece entities whose link node (`entity+0x560`, parent at
+  `node+0x08`) points to the house. Each piece has a placer at `+0x568` (`placer+0x40` = piece) with
+  seats at `placer+0x28`, stride `0x298`, the layout the tank modules use: name `+0x40`, bone name
+  `+0x160` ("attachN"), resolved bone `+0x240` (world position at `bone+0xCC`; z 20.6, 84.2 or 147.6
+  in `dutch_mod07`), flags `+0x248` (0x200 free, 0x20200 occupied), occupant `+0x280`, reservation
+  `+0x290`. Seats without a resolved bone must be skipped.
+- A man in a window (any floor) has `actor+0x1C0` bit 28 set: his link node has a parent (recomputed
+  at `0x72E0F8`), link kind `node+0x7C` = 5. That is why `s::autonomous` is false there, so no module
+  of the mod touches him. While he runs there under a player order, `brain+0x88` (item count of the
+  embedded complex order at `brain+0x40`) is 1.
+- Tried once with a temporary hook: `s::attach(man, Board(piece, seat, 0))` put two men at chosen
+  windows on the first and second upper floor within about 4 s; a later player move order took them
+  out normally. One house, no enemy. Unknown: how the game picks a seat per man, seat facing (bone
+  matrix at `+0xA8`?), damaged pieces, behaviour under fire, option 1, multiplayer sync.
+
 ## Findings kept for later (not used by the code now)
 - An earlier version held the men at their posts. In contact the game's squad battle logic re-orders
   men within seconds (MoveToCover `vt 0x1109C60`, move `vt 0x110C810`, or formation following with a
