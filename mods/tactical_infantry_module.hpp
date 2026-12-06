@@ -2059,8 +2059,8 @@ inline void after_hooks_removed() {
     stat_cooldown_cover = 0;
 }
 // For Defend position: the best free cover within `radius` metres of `spot`, as a MoveToCover order that
-// is ready to attach (the caller owns it). Cover that screens the man from `threat` wins over nearer
-// cover. `taken` rejects places that are spoken for. Returns 0 when there is none.
+// is ready to attach (the caller owns it). Only cover that screens the man from `threat` counts; the
+// nearest such place wins. `taken` rejects places that are spoken for. Returns 0 when there is none.
 inline Address defend_cover_order(const World& w, Address actor, sim::Vec3 spot, sim::Vec3 threat, float radius,
                                   bool (*taken)(sim::Vec3), sim::Vec3& found) {
     detail::Context c{};
@@ -2078,10 +2078,11 @@ inline Address defend_cover_order(const World& w, Address actor, sim::Vec3 spot,
         const auto d = read<detail::Descriptor>(it);
         const XY at = d.xy();
         if (!read<int>(d.ptr(), 4) || !std::isfinite(at.x) || !std::isfinite(at.y)) continue;
-        float cost = std::hypot(at.x - spot.x, at.y - spot.y);
+        const float cost = std::hypot(at.x - spot.x, at.y - spot.y);
         if (cost >= best_cost || (taken && taken({at.x, at.y, spot.z}))) continue;
-        if (!detail::screened_against(d.ptr(), {threat.x, threat.y}, at)) cost += 1000.f * w.length;
-        if (cost < best_cost) best = d, best_cost = cost;
+        // Cover on the enemy's side of the object is worse than none: only places the object shields.
+        if (!detail::screened_against(d.ptr(), {threat.x, threat.y}, at)) continue;
+        best = d, best_cost = cost;
     }
     if (!std::isfinite(best_cost)) return 0;
     const XY at = best.xy();

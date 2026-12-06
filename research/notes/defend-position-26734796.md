@@ -27,9 +27,11 @@ man of the selection. The placers are the local player's live humans (`brain+0x3
   of perimeter a man); medics stand 8 m behind the line's middle or at the ring's centre. The nearest
   free man takes each spot.
 - Each man looks for cover within 15 m of his spot (the tactical-infantry cover search, `0x8B54A0` /
-  `0x8B57F0`), preferring cover that screens him (`0x8BB590`) from the enemy his group is engaging
+  `0x8B57F0`), accepting only cover that screens him (`0x8BB590`) from the enemy his group is engaging
   (`brain+0x3B8`, position `+0x28`), or, with none known, from a point 60 m out on the side away from
-  where the men came from. Places within 2 m of another man's goal are skipped. He is sent with the
+  where the men came from. Places within 1.2 m of another man's goal are skipped. Unscreened cover is never taken (owner,
+  2026-12-06: men in front of the sandbags "defeats the purpose"); with no screened place free he lies
+  down on his spot. He is sent with the
   game's own MoveToCover order (`0x8E2770`); with no cover, a plain move to the spot.
 - In position (within 3 m of his goal when the walk ends) the post ends: there is no lock on the man.
   The mod's tactical-infantry behaviour and the game take over (owner's decision, 2026-12-06). A man who

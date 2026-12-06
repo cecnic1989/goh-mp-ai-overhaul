@@ -198,7 +198,7 @@ inline void drop(Post* p) {
     *p = posts[--post_count];
     posts[post_count] = {};
 }
-// For cover_order: is this place within 2 m of another man's goal? `claimant` is the man asking.
+// For cover_order: is this place within 1.2 m of another man's goal? `claimant` is the man asking.
 inline const Post* claimant{};
 inline float claim_radius{};
 inline bool taken(s::Vec3 place) {
@@ -209,7 +209,7 @@ inline bool taken(s::Vec3 place) {
 inline Address find_cover(const s::World& w, Address actor, Post* p, float radius, s::Vec3& found) {
     if (!cover_order || !s::live_runtime(w)) return 0;
     claimant = p;
-    claim_radius = 2.f * w.length;
+    claim_radius = 1.2f * w.length;
     return cover_order(w, actor, p->spot, p->threat, radius, taken, found);
 }
 inline bool permit(const s::World&, Address actor, Address order) {
