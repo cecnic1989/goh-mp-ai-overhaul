@@ -1107,13 +1107,14 @@ class LaunchTests(unittest.TestCase):
             launch.profile_mod(p, cli.atomic_write)
             launch.profile_mod(p, cli.atomic_write, restore=True)
             self.assertEqual(p.read_bytes(), original)
-            p.write_text("old DONE_full\n")
+            # Bytes, so Windows text mode does not turn "\n" into "\r\n".
+            p.write_bytes(b"old DONE_full\n")
             log = launch.GameLog(p)
             self.assertEqual(log.read(), "")
-            with p.open("a") as out:
-                out.write("new event\n")
+            with p.open("ab") as out:
+                out.write(b"new event\n")
             self.assertEqual(log.read(), "new event\n")
-            p.write_text("new game\n")
+            p.write_bytes(b"new game\n")
             self.assertEqual(log.read(), "new game\n")
 
     def test_menu_sequence_and_loading_prompt(self):
@@ -1382,7 +1383,7 @@ class SweepTests(unittest.TestCase):
             self.assertEqual(len(list(archive.rglob("grade.txt"))), 4)
             self.assertIn("NE−SW (pp)", out.getvalue())
             self.assertIn("Stage 1 Infantry score", out.getvalue())
-            self.assertIn((archive / "comparison.txt").read_text().strip(), out.getvalue())
+            self.assertIn((archive / "comparison.txt").read_text(encoding="utf-8").strip(), out.getvalue())
 
             def interrupted(*unused):
                 self.assertNotEqual(ini.read_bytes(), original)
@@ -1927,7 +1928,10 @@ class InstallTests(unittest.TestCase):
             game = Path(tmp).resolve()
             stock = game / "resource"
             stock.mkdir()
-            (game / "mods").symlink_to(stock)
+            try:
+                (game / "mods").symlink_to(stock)
+            except OSError:  # Windows without Developer Mode or admin rights
+                self.skipTest("this account may not create symlinks")
             with self.assertRaises(ValueError):
                 cli.clean(game)
             (game / "mods").unlink()

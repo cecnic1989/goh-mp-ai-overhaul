@@ -356,7 +356,12 @@ class GameLog:
     def __init__(self, path):
         self.path = path
         self.before = path.read_bytes() if path.exists() else b""
-        self.stamp = path.stat().st_mtime_ns if path.exists() else None
+        self.stamp = self._stamp() if path.exists() else None
+
+    def _stamp(self):
+        # Size as well as time: a rewrite within one clock tick keeps the same mtime on Windows.
+        st = self.path.stat()
+        return st.st_mtime_ns, st.st_size
 
     def read(self):
         if not self.path.exists():
@@ -364,7 +369,7 @@ class GameLog:
         data = self.path.read_bytes()
         if data.startswith(self.before):
             data = data[len(self.before) :]
-        elif self.path.stat().st_mtime_ns == self.stamp:
+        elif self._stamp() == self.stamp:
             return ""
         return data.decode(errors="replace")
 
