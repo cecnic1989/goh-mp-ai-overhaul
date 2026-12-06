@@ -132,14 +132,25 @@ inline constexpr float turn = 6.2831853f;
 inline Vec3 along(Vec3 from, Vec3 dir, float distance) {
     return {from.x + dir.x * distance, from.y + dir.y * distance, from.z};
 }
-// Spot i of n, spread evenly along a line of `length` that starts at `start`.
-inline Vec3 line_spot(Vec3 start, Vec3 dir, float length, unsigned i, unsigned n) {
-    return along(start, dir, length * (static_cast<float>(i) + .5f) / static_cast<float>(n));
+// Spot i of n, spread evenly along a line of `length` that starts at `start`; `nudge` shifts it by
+// that share of the gap between neighbours.
+inline Vec3 line_spot(Vec3 start, Vec3 dir, float length, unsigned i, unsigned n, float nudge = 0.f) {
+    return along(start, dir, length * (static_cast<float>(i) + .5f + nudge) / static_cast<float>(n));
 }
 // Spot i of n on a ring.
 inline Vec3 ring_spot(Vec3 centre, float radius, unsigned i, unsigned n) {
     const float a = turn * static_cast<float>(i) / static_cast<float>(n);
     return {centre.x + radius * std::cos(a), centre.y + radius * std::sin(a), centre.z};
+}
+// Men in a straight, evenly spaced row all fall to one burst or one shell. Spot i is pushed forward
+// or back of the row in turn and nudged along it: `across` in metres, `along` as a share of the gap
+// between neighbours.
+struct Stagger {
+    float across, along;
+};
+inline Stagger stagger(unsigned i) {
+    constexpr float nudge[5]{0.f, .2f, -.15f, .1f, -.2f};
+    return {i % 2 ? -1.5f : 1.5f, nudge[i % 5]};
 }
 // A drag sets the radius itself. A click (scale 1) asks for a ring sized by headcount: the ring as
 // drawn, or wider when that leaves less than 3 m of perimeter a man.
@@ -281,8 +292,12 @@ inline void assign(const s::World& w, Address e, Kind kind) {
         if (k < fighters) {
             if (k >= ready) first = ready, last = fighters;
             const unsigned i = k - first, of = last - first;
-            spot = kind == Kind::line ? policy::line_spot(origin, dir, reach, i, of)
-                                      : policy::ring_spot(origin, reach, i, of);
+            // Three or more: staggered, never a straight row (see policy::stagger).
+            const policy::Stagger st = of >= 3 ? policy::stagger(i) : policy::Stagger{};
+            if (kind == Kind::line)
+                spot = policy::along(policy::line_spot(origin, dir, reach, i, of, st.along), front, st.across * metre);
+            else
+                spot = policy::ring_spot(origin, std::max(metre, reach + st.across * metre), i, of);
         } else { // medics: behind the middle of the line, or inside the ring
             const float back = static_cast<float>(k - fighters) * 2.f * metre;
             spot = kind == Kind::line ? policy::along(mid, front, -8.f * metre - back)
@@ -382,8 +397,9 @@ inline void tick(const s::World& w, Address actor) {
     if (!p) return;
     const auto note = [&](const char* what) {
         const auto at = s::pos(actor);
-        log::write(log::Level::verbose, "DEFEND-POST man=%u %s at=(%.0f %.0f) post=(%.0f %.0f)",
+        log::write(log::Level::verbose, "DEFEND-POST man=%u %s at=(%.0f %.0f %.0f) post=(%.0f %.0f)",
                    read<unsigned>(actor, 0xC0), what, static_cast<double>(at.x), static_cast<double>(at.y),
+                   static_cast<double>(at.z),
                    static_cast<double>(p->goal.x), static_cast<double>(p->goal.y));
     };
     const auto walking = [&](const char* what) {

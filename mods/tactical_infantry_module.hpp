@@ -2061,6 +2061,8 @@ inline void after_hooks_removed() {
 // For Defend position: the best free cover within `radius` metres of `spot`, as a MoveToCover order that
 // is ready to attach (the caller owns it). Only cover that screens the man from `threat` counts; the
 // nearest such place wins. `taken` rejects places that are spoken for. Returns 0 when there is none.
+// Kinds seen in game: 1/2/3 corners, 4 window, 5 low cover (sandbags, fences), 6/7/8 a place to hide
+// behind something tall. A hiding place lets him neither see nor fire, so it counts only indoors.
 inline Address defend_cover_order(const World& w, Address actor, sim::Vec3 spot, sim::Vec3 threat, float radius,
                                   bool (*taken)(sim::Vec3), sim::Vec3& found) {
     detail::Context c{};
@@ -2072,6 +2074,40 @@ inline Address defend_cover_order(const World& w, Address actor, sim::Vec3 spot,
     if (!native<s::Test>(0x8B57F0)(search.ptr())) return 0;
     const auto list = s::span(search.ptr(), 0);
     if (!list.valid(sizeof(detail::Descriptor), 65536)) return 0;
+    // The descriptor has no "indoors" flag and no height. Stand-in: the places an object offers outline
+    // it (each carries its position in the object's own frame at +0x1C), and a place well inside that
+    // outline is indoors. A lone wall, cart or tree has no inside by this measure.
+    struct Outline {
+        int owner;
+        float x0, x1, y0, y1;
+    };
+    std::array<Outline, 16> outlines{};
+    unsigned outline_count = 0;
+    const auto outline_of = [&](int owner) -> Outline* {
+        for (unsigned i = 0; i < outline_count; ++i)
+            if (outlines[i].owner == owner) return &outlines[i];
+        return nullptr;
+    };
+    const auto local = [](const detail::Descriptor& d) { return read<std::array<float, 2>>(d.ptr(), 0x1C); };
+    for (auto it = list.first; it != list.end; it += sizeof(detail::Descriptor)) {
+        const auto d = read<detail::Descriptor>(it);
+        const auto at = local(d);
+        const int owner = read<int>(d.ptr(), 0x18);
+        if (!read<int>(d.ptr(), 4) || owner <= 0 || !std::isfinite(at[0]) || !std::isfinite(at[1])) continue;
+        if (auto* o = outline_of(owner)) {
+            o->x0 = std::min(o->x0, at[0]), o->x1 = std::max(o->x1, at[0]);
+            o->y0 = std::min(o->y0, at[1]), o->y1 = std::max(o->y1, at[1]);
+        } else if (outline_count < outlines.size()) {
+            outlines[outline_count++] = {owner, at[0], at[0], at[1], at[1]};
+        }
+    }
+    const float inset = 1.2f * w.length;
+    const auto indoors = [&](const detail::Descriptor& d) {
+        const auto* o = outline_of(read<int>(d.ptr(), 0x18));
+        const auto at = local(d);
+        return o && at[0] > o->x0 + inset && at[0] < o->x1 - inset && at[1] > o->y0 + inset &&
+               at[1] < o->y1 - inset;
+    };
     detail::Descriptor best{};
     float best_cost = std::numeric_limits<float>::infinity();
     for (auto it = list.first; it != list.end; it += sizeof(detail::Descriptor)) {
@@ -2080,6 +2116,7 @@ inline Address defend_cover_order(const World& w, Address actor, sim::Vec3 spot,
         if (!read<int>(d.ptr(), 4) || !std::isfinite(at.x) || !std::isfinite(at.y)) continue;
         const float cost = std::hypot(at.x - spot.x, at.y - spot.y);
         if (cost >= best_cost || (taken && taken({at.x, at.y, spot.z}))) continue;
+        if (read<int>(d.ptr(), 0) >= 6 && !indoors(d)) continue;
         // Cover on the enemy's side of the object is worse than none: only places the object shields.
         if (!detail::screened_against(d.ptr(), {threat.x, threat.y}, at)) continue;
         best = d, best_cost = cost;
@@ -2087,6 +2124,9 @@ inline Address defend_cover_order(const World& w, Address actor, sim::Vec3 spot,
     if (!std::isfinite(best_cost)) return 0;
     const XY at = best.xy();
     found = {at.x, at.y, spot.z};
+    log::write(log::Level::verbose, "DEFEND-COVER man=%u kind=%d owner=%d at=(%.0f %.0f) from_spot=%.0f",
+               read<unsigned>(actor, 0xC0), read<int>(best.ptr(), 0), read<int>(best.ptr(), 0x18),
+               static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(best_cost));
     return native<Address (*)(const detail::Descriptor*)>(0x8E2770)(&best);
 }
 } // namespace goh::tactical_infantry

@@ -57,6 +57,22 @@ man of the selection. The placers are the local player's live humans (`brain+0x3
 - Barn (single storey, no roof), line drawn across it, before Hold Position was added: nobody went
   inside; the men lined up in front of its sandbag wall. Indoor positions and upper floors: not tested.
 
+## Which places count, and staggered spots (2026-12-06)
+- Cover kinds seen (`descriptor+0x00`): 1/2/3 corners, 4 window, 5 low cover (sandbags, fences), 6/7/8
+  a place to hide behind something tall. Sandbags gave kind 5 only. At the 3-storey house: kind 6 both
+  indoors behind the wall (man at z 20) and outside against it (z -3), kind 4 at a window, kind 2 at
+  corners, kind 7 at a cart.
+- A hiding place (kind 6 and up) counts only indoors. There is no indoors flag: a place is taken as
+  indoors when its owner-frame position (`+0x1C`) lies more than 1.2 m inside the outline of all places
+  the same owner offered in that search. Known slack: the inner corner of an L-shaped house counts as
+  indoors; a search that covers only part of a house can reject real indoor places.
+- Spots for three or more men are staggered: alternately 1.5 m forward and back of the drawn line (or
+  ring), with small shifts along it.
+- Checked: sandbags, 7 men, all kind 5 behind the bags. House with enemy, 12 men: 6 kind 6 indoors, 1
+  window, 3 corners, 2 in the inner corner of the L. Open field, 10 men in contact: two offset rows as
+  intended, but 45 s later most were standing or kneeling to fire although each was set prone on
+  arrival. OPEN: a lasting low posture for men in contact.
+
 ## Buildings (checked 2026-12-06, stock 2- and 3-storey houses placed in the sandbox, no enemy)
 - The cover search offers places outside the walls and inside on the ground floor (kinds 1/2/3 corners,
   6/7 hide, 4 windows, 8). It offered no upper-floor place in about 8,000 dumped candidates.

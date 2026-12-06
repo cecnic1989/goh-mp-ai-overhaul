@@ -140,6 +140,12 @@ int main() {
         assert(near_value(p::line_spot(start, east, 80.f, 0, 4).x, 110.f));
         assert(near_value(p::line_spot(start, east, 80.f, 3, 4).x, 170.f));
         assert(near_value(p::line_spot(start, east, 80.f, 3, 4).y, 200.f) && p::line_spot(start, east, 80.f, 0, 1).z == 7.f);
+        // staggered: neighbours on opposite sides of the row, never nudged past half a gap
+        for (unsigned i = 0; i < 12; ++i) {
+            assert(p::stagger(i).across * p::stagger(i + 1).across < 0.f);
+            assert(std::fabs(p::stagger(i).along) < .5f);
+        }
+        assert(near_value(p::line_spot(start, east, 80.f, 0, 4, .5f).x, 120.f));
         assert(near_value(p::line_spot(start, east, 80.f, 0, 1).x, 140.f)); // one man: the middle
         // ring: first man due +X, a quarter of the men later due +Y
         assert(near_value(p::ring_spot(start, 50.f, 0, 4).x, 150.f) && near_value(p::ring_spot(start, 50.f, 1, 4).y, 250.f));
