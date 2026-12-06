@@ -31,7 +31,9 @@ INF = "infantry_combined_ops"
 ARM = "armor_combined_ops"
 CLOSE = "close_at_and_authority"
 BENCHMARK_SUITES = ("e2e", "cqb")
-SUITES = ("full", "infantry", "armor", "close_at", "e2e", "cqb")
+# Hand-driven suites keep the player's camera and HUD: no scenario cut, which would hide both.
+INTERACTIVE_SUITES = ("sandbox",)
+SUITES = ("full", "infantry", "armor", "close_at", "e2e", "cqb", "sandbox")
 SPEEDS = ("normal", "fast", "very_fast")
 GER = "mp/ger/mid/"
 RUS = "mp/rus/mid/"
@@ -803,8 +805,34 @@ def cqb():
     return p
 
 
+SANDBOX_SQUAD = ("sl", RIFLE, RIFLE, "smg_1", "mgun_1", "sniper", "antitank_1", "medic")
+
+
+def sandbox():
+    """Two player-controlled squads on the flat east field: no script, for manual and screenshot checks."""
+    cx, cy = CQB_FLAG
+    p = Phase("sandbox", 6)
+    for squad, x0 in (("squad", cx - 150), ("squad2", cx + 150)):
+        for i, breed in enumerate(SANDBOX_SQUAD):
+            p.human(f"{squad}_{i}", breed, x0 + 40 * (i % 4), cy - 40 * (i // 4), yaw=90, groups=(squad,))
+        p.squad(squad)
+    for i, x in enumerate((-180, -90, 90, 180)):
+        p.add(f"sandbags{i}", "sandbag_structured_straight", cx + x, cy + 260, yaw=270)
+    p.add("timber", "fence-wood_3", cx, cy + 180)
+    # A passive, unkillable enemy group to the north gives "face the enemy" something to face.
+    for i in range(3):
+        p.human(f"enemy{i}", RIFLE, cx - 80 + 80 * i, cy + 1400, 2, yaw=-90, mode="hold", fire="hold",
+                body="{Impregnability full}")
+    p.actions.append(delay(3600))
+    return p
+
+
 def is_benchmark_text(text):
     return any(f"GOH_L1_DONE_{s}" in text for s in BENCHMARK_SUITES)
+
+
+def is_interactive_text(text):
+    return any(f"GOH_L1_DONE_{s}" in text for s in INTERACTIVE_SUITES)
 
 
 def phases_for(suite):
@@ -812,6 +840,8 @@ def phases_for(suite):
         return [e2e()]
     if suite == "cqb":
         return [cqb()]
+    if suite == "sandbox":
+        return [sandbox()]
     constructors = {"infantry": infantry, "armor": armor, "close_at": close_at}
     return (
         [f() for f in constructors.values()]
@@ -877,7 +907,8 @@ def validate_overviews(root):
 
 def validate(text):
     root = parse(text)
-    validate_overviews(root)
+    if not is_interactive_text(text):
+        validate_overviews(root)
     objects = [e for e in root[1:] if e[0] in ("Human", "Entity")]
     ids = [e[2] for e in objects]
     mids = [int(n[1]) for e in objects for n in e[3:] if n[0] == "MID"]
@@ -935,7 +966,7 @@ def generate(suite="full", speed="normal"):
         actions.extend(
             (
                 marker("BEGIN", p.name),
-                overview_cut(p.name),
+                *(() if suite in INTERACTIVE_SUITES else (overview_cut(p.name),)),
                 command(
                     "entity_state",
                     p.selector("entry") + "{tag_remove hidden}{inactive off}",
@@ -943,9 +974,9 @@ def generate(suite="full", speed="normal"):
             )
         )
         actions.extend(p.actions)
-        actions.extend(
-            (marker("END", p.name), command("delete", p.selector("phase")), delay(3))
-        )
+        # A hand-driven phase is never cleared away, whatever the game speed does to its delay.
+        clear = () if suite in INTERACTIVE_SUITES else (command("delete", p.selector("phase")),)
+        actions.extend((marker("END", p.name), *clear, delay(3)))
     # A live completion witness also works when GEM console output is unavailable.
     is_e2e = suite in BENCHMARK_SUITES
     is_oryol = suite == "e2e"

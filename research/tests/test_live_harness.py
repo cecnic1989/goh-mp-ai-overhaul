@@ -247,7 +247,8 @@ class MissionTests(unittest.TestCase):
                         markers + ["DONE_" + suite],
                     )
                     for p in ps:
-                        self.assertIn(m.command("delete", p.selector("phase")), text)
+                        clear = m.command("delete", p.selector("phase"))
+                        self.assertEqual(clear in text, suite not in m.INTERACTIVE_SUITES)
 
     def test_overview_frames_each_phase_at_its_begin_marker(self):
         for suite in ("full", "e2e"):
@@ -463,7 +464,7 @@ class E2EMissionTests(unittest.TestCase):
         self.records = mission_records(self.phase)
 
     def test_single_mirrored_company_and_witness(self):
-        self.assertEqual(m.SUITES, ("full", "infantry", "armor", "close_at", "e2e", "cqb"))
+        self.assertEqual(m.SUITES, ("full", "infantry", "armor", "close_at", "e2e", "cqb", "sandbox"))
         p, t = self.phase, self.roster
         self.assertEqual((p.name, t.duration_s, t.infantry_checkpoint_s, t.friendly_player, t.enemy_player),
                          (BATTLE_NAME, 420, 180, 2, 3))

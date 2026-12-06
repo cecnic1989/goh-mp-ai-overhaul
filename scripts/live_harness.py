@@ -304,7 +304,10 @@ def main(argv=None):
         p = subs.add_parser(name)
         p.add_argument("--game-dir", help="Steam game root (or GOH_GAME_DIR)")
         if name not in ("clean", "sweep", "stop", "reload"):
-            p.add_argument("--suite", choices=mission.SUITES, default="full")
+            # Hand-driven suites never finish by themselves, so they cannot be run or graded.
+            scored = [s for s in mission.SUITES if s not in mission.INTERACTIVE_SUITES]
+            p.add_argument("--suite", choices=scored if name in ("run", "grade") else mission.SUITES,
+                           default="full")
             p.add_argument("--set", action="append", default=[], metavar="[SECTION.]KEY=VALUE")
         if name in ("install", "generate"):
             p.add_argument("--speed", choices=mission.SPEEDS, default="normal")
