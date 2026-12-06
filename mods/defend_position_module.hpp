@@ -176,7 +176,11 @@ inline bool (*is_medic)(Address) = nullptr;
 inline Address (*cover_order)(const s::World&, Address actor, s::Vec3 spot, s::Vec3 threat, float radius,
                               bool (*taken)(s::Vec3), s::Vec3& found) = nullptr;
 // How far from his spot a man may take cover, and how far out the enemy is assumed to be, in metres.
-inline constexpr float cover_reach = 6.f, threat_range = 60.f;
+inline constexpr float cover_reach = 15.f, threat_range = 60.f;
+// A posted man found further than this from his spot has been ordered away by the player (metres).
+inline constexpr float leash = 18.f;
+// Set by the host module: puts a man on his belly. Used for a man who found no cover: nobody stays standing.
+inline void (*go_prone)(Address actor) = nullptr;
 
 namespace detail {
 inline constexpr unsigned max_men = 32;
@@ -393,6 +397,15 @@ inline void tick(const s::World& w, Address actor) {
     // Direct control, an inhibited or wounded man: is he ours to order at all?
     const auto ours = [&] { return !s::live_runtime(w) || s::autonomous(actor, false); };
     const s::Vec3 at = s::pos(actor);
+    // A move order the player gives a selection reaches the men through their squad, not as an order of
+    // their own. Measured in game: brain+0x39C bit 13 is set while a man stands, walks to his post or is
+    // shuffled by the squad's battle logic, and clear while he follows such a player move. A man who
+    // has reached his post once and shows it clear has been ordered away.
+    if ((p->state == Post::State::holding || p->returns) && s::live_runtime(w) &&
+        !(read<unsigned>(read<Address>(actor, 0xdc8), 0x39c) & (1u << 13))) {
+        release("released by a player move");
+        return;
+    }
     switch (p->state) {
     case Post::State::pending:
         if (s::free_slot(actor) && ours()) {
@@ -409,8 +422,10 @@ inline void tick(const s::World& w, Address actor) {
             } else {
                 release("refused");
             }
-        } else if (w.now - p->since > w.duration(15.f)) {
-            release("lapsed"); // still busy with something else
+        } else if (w.now - p->since > w.duration(p->returns ? 2.f : 15.f)) {
+            // Still busy with something else. A man being sent BACK to his post who is busy this long
+            // has a new order from the player: let him go at once, or he would be fetched back later.
+            release(p->returns ? "released by another order" : "lapsed");
         }
         break;
     case Post::State::moving:
@@ -419,7 +434,9 @@ inline void tick(const s::World& w, Address actor) {
         // The walk ended. Near the post: arrived. Elsewhere and idle: something cut it short. Elsewhere
         // under an order: the player gave another one.
         if (d::near_xy(at, p->goal, 3.f * w.length)) {
-            note("arrived");
+            const bool open = p->goal.x == p->spot.x && p->goal.y == p->spot.y; // no cover was found
+            note(open ? "arrived, prone in the open" : "arrived");
+            if (open && go_prone && s::live_runtime(w) && ours()) go_prone(actor);
             p->state = Post::State::holding;
         } else if (s::free_slot(actor) && p->returns < 3 && ours()) {
             again("interrupted, sent again");
@@ -437,21 +454,32 @@ inline void tick(const s::World& w, Address actor) {
         // bit 9): keep it cleared while he holds.
         const auto brain = read<Address>(actor, 0xdc8);
         if (read<unsigned>(brain, 0x39c) & (1u << 9)) s::native<void (*)(Address, Byte)>(0x91B360)(brain, 0);
+        const bool nearby = d::near_xy(at, p->spot, leash * w.length);
         if (!away) {
             if (w.now - p->since > w.duration(20.f)) p->returns = 0;
         } else if (!s::free_slot(actor)) {
             // He is walking away under an order that is not ours. One of this mod's own errands (a medic
             // going to a casualty, an ammunition run, a grenade dodge) will bring him back or leave him
-            // free; anything else is the player's new order, and ends the post. Measured in game: a
-            // group move order from the player sets neither the user-move flag (bit 28) nor a squad
-            // waypoint.
-            if (coord::instance().can_act(actor, coord::Module::defend_position, coord::Priority::defend_position,
-                                          read<unsigned>(actor, 0xC0), w.now))
+            // free. The squad's own battle logic also shuffles men a few metres when they are in
+            // contact: inside the leash we wait and see where he ends up. Beyond it, it is the player's
+            // new order, and ends the post. Measured in game: a group move order from the player sets
+            // neither the user-move flag (bit 28) nor a squad waypoint, so distance is the only sign.
+            if (!nearby && coord::instance().can_act(actor, coord::Module::defend_position,
+                                                     coord::Priority::defend_position, read<unsigned>(actor, 0xC0),
+                                                     w.now))
                 release("released by another order");
+        } else if (!nearby) {
+            release("released, far from his post");
+        } else if (const auto cover = read<Address>(actor, 0xdc0); cover && read<int>(cover, 0x24)) {
+            p->goal = at; // the squad put him in other cover close by: that is his place now
+            note("adopted new cover");
         } else if (p->returns < 3) {
-            again("drifted, sent back");
+            again("pulled off, sent back");
         } else {
-            release("drifted, given up");
+            p->goal = at; // he keeps being pulled out: at least get him down where he is
+            p->returns = 0;
+            if (go_prone && s::live_runtime(w)) go_prone(actor);
+            note("pulled off again, prone here");
         }
         break;
     }

@@ -26,7 +26,7 @@ man of the selection. The placers are the local player's live humans (`brain+0x3
 - Fighters get spots spread evenly along the line or around the ring (a clicked ring widens to keep 3 m
   of perimeter a man); medics stand 8 m behind the line's middle or at the ring's centre. The nearest
   free man takes each spot.
-- Each man looks for cover within 6 m of his spot (the tactical-infantry cover search, `0x8B54A0` /
+- Each man looks for cover within 15 m of his spot (the tactical-infantry cover search, `0x8B54A0` /
   `0x8B57F0`), preferring cover that screens him (`0x8BB590`) from the enemy his group is engaging
   (`brain+0x3B8`, position `+0x28`), or, with none known, from a point 60 m out on the side away from
   where the men came from. Places within 2 m of another man's goal are skipped. He is sent with the
@@ -41,14 +41,28 @@ man of the selection. The placers are the local player's live humans (`brain+0x3
 - Men under Direct Control, inhibited, downed or otherwise failing `ai_support::autonomous` are never
   ordered.
 
-## Known limit: men in contact do not stay
-Measured in the sandbox. With no enemy known, the men reach their cover and hold (45 s checked, then
-released by a player move order). When the selected men are already engaging an enemy, the game's own
-squad battle logic gives them further MoveToCover (`vt 0x1109C60`) and move (`vt 0x110C810`) orders
-within seconds of arriving and walks them forward in a row; the module sees an order that is not ours
-and releases the post. The game's Hold Position movement mode (`brain+0x398` bits 12..13 = 1) is the
-likely fix; its native setter is mapped only for build 25492057 (O-MOVE-MODE, `0x903140`) and raw writes
-to `brain+0x398` are forbidden (AGENTS.md). Until then the player can set Hold Position by hand (untested).
+## Holding in contact, and telling a player move from the squad's own shuffling
+Measured in the sandbox. When the selected men are engaging an enemy, the game's squad battle logic
+moves them a few metres within seconds of arriving (MoveToCover `vt 0x1109C60`, move `vt 0x110C810`, or
+plain formation following with a free order slot) and leaves them standing in a row. A move order the
+player gives the selection also reaches the men through the squad, not as an order of their own: it
+sets neither `brain+0x39C` bit 28 nor the squad waypoint (`group+0x1C8`).
+
+The usable sign is `brain+0x39C` bit 13: set in every sample of a man standing, walking to his post or
+being shuffled by battle logic (25 of 25), clear in 6 of 8 samples taken after a player group move
+(the other two were battle shuffles that happened afterwards). Rule in the module:
+- bit 13 clear on a man who has reached his post once: the player ordered him away; release.
+- away from the post, idle, within 18 m of his spot: in cover already (`actor+0xDC0`, `+0x24` non-zero)
+  -> that cover becomes his post; otherwise he is sent back (three times), then put prone where he is.
+- away under an order, beyond 18 m, and not on one of this mod's errands: released.
+What bit 13 means in the engine is not known; it is an observed correlation in one mission. The game's
+Hold Position mode would be the cleaner way to stop the shuffling (setter mapped only for build
+25492057: O-MOVE-MODE `0x903140`; raw writes to `brain+0x398` are forbidden by AGENTS.md).
+Cost of the current rule: in contact a man can be pulled off and sent back several times a minute.
+
+## Nobody stands
+Cover is searched within 15 m of each man's spot. A man who finds none is put prone on arrival through
+the chassis posture setter (vtable slot `+0x170`, as hit-the-dirt does).
 
 ## Coordinator
 The module is provider `Module::defend_position`, priority 25: tactical-infantry moves, pursuit and
@@ -58,6 +72,6 @@ releasing the post.
 
 ## Not done yet
 Roles other than the medic (machine gun, sniper, anti-tank), facing and stance in the open, removal of the
-marker once the order is taken, a second rank when a line is too short for the men, holding against the
-squad's battle logic (above), sharing cover claims with tactical infantry, an offline fixture for
+marker once the order is taken, a second rank when a line is too short for the men, true terrain defilade (reverse slopes, folds in the ground) for men with no cover object nearby,
+Hold Position mode instead of sending men back, sharing cover claims with tactical infantry, an offline fixture for
 `placers`/`assign`, a live scenario with telemetry grading, the unload summary line.
