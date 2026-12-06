@@ -1,6 +1,5 @@
 #pragma once
 
-#include "actor_coordinator.hpp"
 #include "ai_support_26734796.hpp"
 #include <algorithm>
 #include <array>
@@ -10,7 +9,8 @@
 // two kinds of marker entity: "defend_line" (a line to hold) and "defend_zone" (an all-round position).
 // This module finds new markers, reads kind, spot, the direction and length of the placing drag and the
 // men who placed it, and sends those men to posts along the line or around the ring. Each man takes cover
-// near his spot if there is any and holds until the player orders him elsewhere. Medics stand behind;
+// near his spot if there is any, or lies down. Once he is in position the post ends and the mod's other
+// infantry behaviour and the game take over. Medics stand behind;
 // other roles are not told apart yet. The marker's own +X axis points along the drag (the action's
 // Rotation -90), so the drag runs along (cos yaw, sin yaw) in the world. A plain click reads yaw -90 and
 // scale 1 (within float noise): a 10 m line, or a ring sized by headcount.
@@ -157,7 +157,7 @@ inline Vec3 front(Vec3 start, Vec3 dir, float length, Vec3 from) {
 } // namespace policy
 
 struct Post {
-    enum class State : Byte { pending, moving, holding };
+    enum class State : Byte { pending, moving };
     s::Identity man{};
     s::Vec3 spot{};  // his place on the line or ring
     s::Vec3 threat{}; // where the enemy is, or is expected: he takes cover against this point
@@ -177,8 +177,6 @@ inline Address (*cover_order)(const s::World&, Address actor, s::Vec3 spot, s::V
                               bool (*taken)(s::Vec3), s::Vec3& found) = nullptr;
 // How far from his spot a man may take cover, and how far out the enemy is assumed to be, in metres.
 inline constexpr float cover_reach = 15.f, threat_range = 60.f;
-// A posted man found further than this from his spot has been ordered away by the player (metres).
-inline constexpr float leash = 18.f;
 // Set by the host module: puts a man on his belly. Used for a man who found no cover: nobody stays standing.
 inline void (*go_prone)(Address actor) = nullptr;
 
@@ -397,15 +395,6 @@ inline void tick(const s::World& w, Address actor) {
     // Direct control, an inhibited or wounded man: is he ours to order at all?
     const auto ours = [&] { return !s::live_runtime(w) || s::autonomous(actor, false); };
     const s::Vec3 at = s::pos(actor);
-    // A move order the player gives a selection reaches the men through their squad, not as an order of
-    // their own. Measured in game: brain+0x39C bit 13 is set while a man stands, walks to his post or is
-    // shuffled by the squad's battle logic, and clear while he follows such a player move. A man who
-    // has reached his post once and shows it clear has been ordered away.
-    if ((p->state == Post::State::holding || p->returns) && s::live_runtime(w) &&
-        !(read<unsigned>(read<Address>(actor, 0xdc8), 0x39c) & (1u << 13))) {
-        release("released by a player move");
-        return;
-    }
     switch (p->state) {
     case Post::State::pending:
         if (s::free_slot(actor) && ours()) {
@@ -434,59 +423,17 @@ inline void tick(const s::World& w, Address actor) {
         // The walk ended. Near the post: arrived. Elsewhere and idle: something cut it short. Elsewhere
         // under an order: the player gave another one.
         if (d::near_xy(at, p->goal, 3.f * w.length)) {
+            // In position. From here the mod's own infantry behaviour and the game take over: there is
+            // no lock on the man.
             const bool open = p->goal.x == p->spot.x && p->goal.y == p->spot.y; // no cover was found
-            note(open ? "arrived, prone in the open" : "arrived");
             if (open && go_prone && s::live_runtime(w) && ours()) go_prone(actor);
-            p->state = Post::State::holding;
+            release(open ? "in position, prone in the open" : "in position");
         } else if (s::free_slot(actor) && p->returns < 3 && ours()) {
             again("interrupted, sent again");
         } else {
             release("released");
         }
         break;
-    case Post::State::holding: {
-        const bool away = !d::near_xy(at, p->goal, 4.f * w.length);
-        if (!ours()) {
-            if (away) release("released, not ours to order");
-            break;
-        }
-        // The squad's own logic calls a standing man back into formation (the follow flag, brain+0x39C
-        // bit 9): keep it cleared while he holds.
-        const auto brain = read<Address>(actor, 0xdc8);
-        if (read<unsigned>(brain, 0x39c) & (1u << 9)) s::native<void (*)(Address, Byte)>(0x91B360)(brain, 0);
-        const bool nearby = d::near_xy(at, p->spot, leash * w.length);
-        if (!away) {
-            if (w.now - p->since > w.duration(20.f)) p->returns = 0;
-        } else if (!s::free_slot(actor)) {
-            // He is walking away under an order that is not ours. One of this mod's own errands (a medic
-            // going to a casualty, an ammunition run, a grenade dodge) will bring him back or leave him
-            // free. The squad's own battle logic also shuffles men a few metres when they are in
-            // contact: inside the leash we wait and see where he ends up. Beyond it, it is the player's
-            // new order, and ends the post. Measured in game: a group move order from the player sets
-            // neither the user-move flag (bit 28) nor a squad waypoint, so distance is the only sign.
-            if (!nearby && coord::instance().can_act(actor, coord::Module::defend_position,
-                                                     coord::Priority::defend_position, read<unsigned>(actor, 0xC0),
-                                                     w.now))
-                release("released by another order");
-        } else if (!nearby) {
-            release("released, far from his post");
-        } else if (const auto cover = read<Address>(actor, 0xdc0); cover && read<int>(cover, 0x24)) {
-            p->goal = at; // the squad put him in other cover close by: that is his place now
-            note("adopted new cover");
-        } else if (p->returns < 3) {
-            again("pulled off, sent back");
-        } else {
-            p->goal = at; // he keeps being pulled out: at least get him down where he is
-            p->returns = 0;
-            if (go_prone && s::live_runtime(w)) go_prone(actor);
-            note("pulled off again, prone here");
-        }
-        break;
     }
-    }
-}
-// For the actor coordinator: a man with a post is spoken for (tactical moves and pursuit leave him alone).
-inline bool posted(Address actor) {
-    return detail::post_count && detail::post_of(actor);
 }
 } // namespace goh::defend_position

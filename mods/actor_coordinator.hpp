@@ -27,8 +27,7 @@ enum class Module : std::uint8_t {
     convoy_spacing = 12,
     recrew_weapons = 13,
     scavenge = 14,
-    defend_position = 15,
-    count = 16
+    count = 15
 };
 
 enum class Priority : std::uint8_t {
@@ -38,7 +37,6 @@ enum class Priority : std::uint8_t {
     convoy_spacing = 15,
     movement_recovery = 18,
     tactical_infantry = 20,
-    defend_position = 25, // a man on a player-ordered post: errands (28 and up) may still take him
     scavenge = 28,
     auto_resupply = 30,
     recrew_weapons = 32,

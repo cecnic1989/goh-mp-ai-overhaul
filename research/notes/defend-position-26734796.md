@@ -31,47 +31,31 @@ man of the selection. The placers are the local player's live humans (`brain+0x3
   (`brain+0x3B8`, position `+0x28`), or, with none known, from a point 60 m out on the side away from
   where the men came from. Places within 2 m of another man's goal are skipped. He is sent with the
   game's own MoveToCover order (`0x8E2770`); with no cover, a plain move to the spot.
-- While he holds, the squad follow flag (`brain+0x39C` bit 9) is cleared with native `0x91B360(brain, 0)`
-  so that formation logic does not call him back. A man found more than 4 m from his post with a free
-  order slot is sent back (three times at most).
-- Release: a man away from his post under an order that is neither ours nor one of this mod's own
-  errands (asked of the actor coordinator) has been given a new order by
-  the player and loses his post. Measured: a group move order sets neither `brain+0x39C` bit 28 nor the
-  squad waypoint (`group+0x1C8`), so those cannot be used as the signal.
+- In position (within 3 m of his goal when the walk ends) the post ends: there is no lock on the man.
+  The mod's tactical-infantry behaviour and the game take over (owner's decision, 2026-12-06). A man who
+  found no cover is put prone on arrival through the chassis posture setter (vtable slot `+0x170`, as
+  hit-the-dirt does), so nobody is left standing.
+- A walk that ends elsewhere with the man idle is tried again (three times); one that ends because he
+  has another order (the player's) ends the post.
 - Men under Direct Control, inhibited, downed or otherwise failing `ai_support::autonomous` are never
   ordered.
 
-## Holding in contact, and telling a player move from the squad's own shuffling
-Measured in the sandbox. When the selected men are engaging an enemy, the game's squad battle logic
-moves them a few metres within seconds of arriving (MoveToCover `vt 0x1109C60`, move `vt 0x110C810`, or
-plain formation following with a free order slot) and leaves them standing in a row. A move order the
-player gives the selection also reaches the men through the squad, not as an order of their own: it
-sets neither `brain+0x39C` bit 28 nor the squad waypoint (`group+0x1C8`).
+## Checked in the sandbox
+With no enemy known: line beside sandbags and a fence, all 12 men sent to cover, still there after 50 s
+selected and a further 30 s deselected. Open field: men prone on the line. Not checked since the lock was
+removed: the same with the men already engaging an enemy.
 
-The usable sign is `brain+0x39C` bit 13: set in every sample of a man standing, walking to his post or
-being shuffled by battle logic (25 of 25), clear in 6 of 8 samples taken after a player group move
-(the other two were battle shuffles that happened afterwards). Rule in the module:
-- bit 13 clear on a man who has reached his post once: the player ordered him away; release.
-- away from the post, idle, within 18 m of his spot: in cover already (`actor+0xDC0`, `+0x24` non-zero)
-  -> that cover becomes his post; otherwise he is sent back (three times), then put prone where he is.
-- away under an order, beyond 18 m, and not on one of this mod's errands: released.
-What bit 13 means in the engine is not known; it is an observed correlation in one mission. The game's
-Hold Position mode would be the cleaner way to stop the shuffling (setter mapped only for build
-25492057: O-MOVE-MODE `0x903140`; raw writes to `brain+0x398` are forbidden by AGENTS.md).
-Cost of the current rule: in contact a man can be pulled off and sent back several times a minute.
-
-## Nobody stands
-Cover is searched within 15 m of each man's spot. A man who finds none is put prone on arrival through
-the chassis posture setter (vtable slot `+0x170`, as hit-the-dirt does).
-
-## Coordinator
-The module is provider `Module::defend_position`, priority 25: tactical-infantry moves, pursuit and
-movement recovery leave a posted man alone; errands at 28 and above (scavenge, resupply, recrew,
-logistics, medic, smoke, grenades) may take him, and the module then waits for him instead of
-releasing the post.
+## Findings kept for later (not used by the code now)
+- An earlier version held the men at their posts. In contact the game's squad battle logic re-orders
+  men within seconds (MoveToCover `vt 0x1109C60`, move `vt 0x110C810`, or formation following with a
+  free order slot); holding against it meant sending men back again and again.
+- A move order the player gives a selection reaches the men through the squad: neither `brain+0x39C`
+  bit 28 nor the squad waypoint (`group+0x1C8`) is set. Observed sign: `brain+0x39C` bit 13 clear while
+  following such a move (6 of 8 samples), set otherwise (25 of 25). Meaning unknown.
+- The squad follow flag is `brain+0x39C` bit 9, cleared by native `0x91B360(brain, 0)`.
 
 ## Not done yet
 Roles other than the medic (machine gun, sniper, anti-tank), facing and stance in the open, removal of the
 marker once the order is taken, a second rank when a line is too short for the men, true terrain defilade (reverse slopes, folds in the ground) for men with no cover object nearby,
-Hold Position mode instead of sending men back, sharing cover claims with tactical infantry, an offline fixture for
+sharing cover claims with tactical infantry, an offline fixture for
 `placers`/`assign`, a live scenario with telemetry grading, the unload summary line.

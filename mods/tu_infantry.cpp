@@ -81,8 +81,6 @@ void on_hooks_enabled(runtime::Address base) {
         const auto chassis = runtime::read<runtime::Address>(actor, 0xde0);
         if (const auto set = hit_the_dirt::detail::posture_setter(chassis)) set(chassis, 1, 0);
     };
-    coord::instance().register_provider(coord::Module::defend_position, coord::Priority::defend_position,
-                                        defend_position::posted);
     const runtime::Address master_ptr = runtime::read<runtime::Address>(base, runtime::table().glob.master_client);
     const runtime::Byte local_pl = runtime::read<runtime::Byte>(base, runtime::table().glob.local_player);
     const auto route = auto_smoke::vehicle::vehicle_control_route(base, master_ptr, local_pl);
