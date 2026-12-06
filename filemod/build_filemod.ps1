@@ -96,14 +96,12 @@ $skills  = Add-AfterLine $skills '{"fortifications" "medic_rally"}' $ability 'th
 Assert-Balanced 'skills.inc' $skills
 Write-Out 'set\breed\presets\perks\skills.inc' $latin1.GetBytes($skills)
 
-# 4. The marker entities
-foreach ($f in @('defend_zone.def')) {
-    $t = Get-Crlf (Join-Path $src $f)
-    Assert-Balanced $f $t
-    Write-Out "entity\service\pointer\$f" $latin1.GetBytes($t)
-}
+# 4. The marker entity (it is also the cursor preview while placing)
+$zone = Get-Crlf (Join-Path $src 'defend_zone.def')
+Assert-Balanced 'defend_zone.def' $zone
+Write-Out 'entity\service\pointer\defend_zone.def' $latin1.GetBytes($zone)
 Write-Out 'entity\service\pointer\defend_zone.mdl' (Read-PakBytes 'entity\entity.pak' 'service/pointer/medic_zone.mdl')
-# The ring with facing arrow shown on the ground: a text sprite definition plus a texture we draw.
+# The ring shown on the ground: a text sprite definition plus a texture we draw.
 Write-Out 'entity\service\pointer\defend_ring.ebm' $latin1.GetBytes((Get-Crlf (Join-Path $src 'defend_ring.ebm')))
 & (Join-Path $PSScriptRoot 'make_marker.ps1') -OutFile (Join-Path $res 'entity\service\pointer\defend_ring.tga')
 
