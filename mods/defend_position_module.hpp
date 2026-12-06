@@ -1,13 +1,14 @@
 #pragma once
 
 #include "ai_support_26734796.hpp"
+#include <algorithm>
 #include <array>
 #include <cmath>
 
 // Defend position, stage 0: a read-only probe. The companion file mod (filemod/) lets the player place
 // two kinds of marker entity: "defend_line" (a line to hold) and "defend_zone" (an all-round position).
 // This probe finds new markers and logs what the DLL can read from them: kind, spot, the direction and
-// length of the placing drag, and a first guess at the placing squad. The marker's own +X axis points
+// length of the placing drag, and the men who placed it. The marker's own +X axis points
 // along the drag (the action's Rotation -90), so the drag runs along (cos yaw, sin yaw) in the world.
 // A plain click reads the same as a scale-1 drag at yaw 0: the next stage must choose a rule for that.
 // The probe changes nothing in the game and only runs when the log level is verbose.
@@ -55,18 +56,11 @@ inline bool has_prop(Address e) {
     const auto props = s::span(read<Address>(e, 0x548), 0x330);
     return s::tag(props, line_name) || s::tag(props, around_name);
 }
-// A first guess at "who placed it": user-controlled humans for which native 0x91B190 is true when the
-// marker is first seen. Unreliable on two counts: other modules read that native as "locked" or
-// "loaded", and the marker is seen up to half a second after it is placed.
-inline void count_selected(const s::World& w, unsigned& selected, unsigned& owner_mask) {
-    s::actors(w, [&](Address a) {
-        if (!(read<Byte>(a, 0x30) & 4)) return;
-        const auto brain = read<Address>(a, 0xdc8);
-        if (!brain || read<Address>(brain, 0x38) != a || (read<unsigned>(brain, 0x398) & 3) != 1) return;
-        if (!s::native<s::Test>(0x91B190)(brain)) return;
-        ++selected;
-        if (const unsigned o = s::owner(a); o < 18) owner_mask |= 1u << o;
-    });
+// The player's own human soldiers: returns the brain, or 0 for anything else.
+inline Address user_human(Address a) {
+    if (!(read<Byte>(a, 0x30) & 4)) return 0;
+    const auto brain = read<Address>(a, 0xdc8);
+    return brain && read<Address>(brain, 0x38) == a && (read<unsigned>(brain, 0x398) & 3) == 1 ? brain : 0;
 }
 } // namespace detail
 
@@ -92,13 +86,37 @@ inline float drag_scale(Address e, float yaw_rad) {
     return wx / (turn * unscaled_side);
 }
 
+// Who placed a marker: the men selected when it is first seen. Measured in game: selecting men puts them
+// all into one group (brain+0x100, also when they come from several squads) and native 0x91B190 is true
+// for one of them. So the placers are every player soldier sharing a group with a flagged one.
+struct Placers {
+    std::array<Address, 4> groups{};
+    unsigned group_count{}, men{};
+    bool has(Address group) const {
+        return std::find(groups.begin(), groups.begin() + group_count, group) != groups.begin() + group_count;
+    }
+};
+inline Placers placers(const s::World& w) {
+    Placers p;
+    s::actors(w, [&](Address a) {
+        const auto brain = detail::user_human(a);
+        if (!brain || !s::native<s::Test>(0x91B190)(brain)) return;
+        const auto group = read<Address>(brain, 0x100);
+        if (group && !p.has(group) && p.group_count < p.groups.size()) p.groups[p.group_count++] = group;
+    });
+    if (p.group_count)
+        s::actors(w, [&](Address a) {
+            if (const auto brain = detail::user_human(a); brain && p.has(read<Address>(brain, 0x100))) ++p.men;
+        });
+    return p;
+}
+
 namespace detail {
 inline void report(const s::World& w, Address e, Kind kind) {
     const auto m = read<std::array<float, 12>>(e, 0x50); // 3x3 rotation, then the position (+0x74)
     const float yaw = std::atan2(m[1], m[0]);
     const bool live = s::live_runtime(w);
-    unsigned selected = 0, owner_mask = 0;
-    if (live) count_selected(w, selected, owner_mask);
+    const Placers by = live ? placers(w) : Placers{};
     const auto exts = s::span(read<Address>(e, 0x578), 0);
     const long long ext_count =
         exts.valid(sizeof(Address), 1024) ? static_cast<long long>((exts.end - exts.first) / sizeof(Address)) : -1;
@@ -106,12 +124,12 @@ inline void report(const s::World& w, Address e, Kind kind) {
     log::write(log::Level::verbose,
                "DEFEND-PROBE marker #%u kind=%s ptr=0x%llx id=%u flags30=0x%02x flags38=0x%x yaw_deg=%.1f "
                "m=[%.3f %.3f %.3f | %.3f %.3f %.3f | %.3f %.3f %.3f] pos=(%.1f %.1f %.1f) "
-               "drag_scale=%.3f prop=%d extenders=%lld selected_humans=%u owner_mask=0x%x local_player=%u",
+               "drag_scale=%.3f prop=%d extenders=%lld placer_groups=%u placer_men=%u local_player=%u",
                stat_markers_seen.load(), kind == Kind::line ? "line" : "around",
                static_cast<unsigned long long>(e), read<unsigned>(e, 0xC0),
                static_cast<unsigned>(read<Byte>(e, 0x30)), read<unsigned>(e, 0x38),
                yaw * 57.29578f, m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11],
-               static_cast<double>(drag_scale(e, yaw)), has_prop(e) ? 1 : 0, ext_count, selected, owner_mask,
+               static_cast<double>(drag_scale(e, yaw)), has_prop(e) ? 1 : 0, ext_count, by.group_count, by.men,
                local_player);
 }
 } // namespace detail
