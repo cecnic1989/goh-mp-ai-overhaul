@@ -157,9 +157,9 @@ inline float area_radius(unsigned men, float metre) {
     return std::max(ring_metres, std::sqrt(static_cast<float>(men) * room / (turn / 2))) * metre;
 }
 // A dragged ring is kept as drawn, down to the ring a click shows (ring_least) and to `packed` square
-// metres a man, about 5 m up to seven men, 6.5 m for twelve, 7.5 m for sixteen.
-// Tighter than that, one shell takes the whole squad.
-inline constexpr float ring_least = ring_metres, packed = 11.f;
+// metres a man (men about 7.5 m apart): 9 m for four men, 13 m for eight, 16 m for twelve, 18 m for
+// sixteen. A short drag only to set the facing must not bunch the squad up for one shell.
+inline constexpr float ring_least = ring_metres, packed = 66.f;
 inline float ring_floor(unsigned men, float metre) {
     return std::max(ring_least, std::sqrt(static_cast<float>(men) * packed / (turn / 2))) * metre;
 }

@@ -224,7 +224,8 @@ int main() {
             const p::Place bag{{0, -80.f, 0}, 5, true}; // cover at the rear edge: no room behind it
             std::array<p::Planned, 8> out{};
             const float ring = p::ring_floor(8, 20.f);
-            assert(near_value(p::ring_floor(7, 20.f), 5.f * 20.f)); // up to seven men: the ring a click shows
+            assert(near_value(p::ring_floor(1, 20.f), 5.f * 20.f)); // one man: the ring a click shows
+            assert(p::ring_floor(8, 20.f) > 12.5f * 20.f && p::ring_floor(8, 20.f) < p::area_radius(8, 20.f));
             assert(near_value(p::ring_floor(16, 20.f), std::sqrt(16 * p::packed / 3.14159265f) * 20.f));
             p::plan(centre, ring, north, &bag, 1, 8, 20.f, out.data());
             assert(out[0].cover);

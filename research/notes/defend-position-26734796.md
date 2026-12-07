@@ -306,8 +306,11 @@ Sandbox, click at the sandbags, eight men, 17 m ring: four in cover 5.2 m apart,
 10.2 to 11.1 m from their nearest man, three of them dug in. One of the four lies 10 m in front of
 the wall: behind it the ring has room for three at 10 m.
 
-A dragged ring is still kept as drawn: 90 px gave a 5.3 m ring and the eight men 3 m apart in it.
-Not changed.
+A dragged ring was still kept as drawn then: 90 px gave a 5.3 m ring and the eight men 3 m apart in it.
+
+Changed after that (owner asked whether the least ring should follow the squad's size): `packed`
+11 -> 66 m2 a man, so the least dragged ring gives about 7.5 m between men (13 m for eight). The
+ring the game draws during the drag does not follow this floor: it is the marker's own scale.
 
 Not looked at by the plan: what a spot can see. Cover is judged by which side it shields; no spot is
 checked for line of sight to the approach, height or dead ground.
