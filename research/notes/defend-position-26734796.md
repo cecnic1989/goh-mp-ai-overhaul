@@ -33,7 +33,8 @@ One button, "Defend position" (special panel slot 2,2, entity `defend_zone`): ho
   cover at all they fill the ring on a spiral. Nobody is planned on the enemy's side of the cover.
 - Roles from weapon tags (`role_of` in `tu_infantry.cpp`): medic, sniper, machine gun, anti-tank,
   submachine gun, rifle. Specialists choose first (`policy::suits`): machine gun on the axis, anti-tank
-  on a flank, submachine gun forward, sniper and medic back.
+  on a flank, submachine gun forward, sniper back, medic in the middle (not in front of it), so
+  every man is near him. Cover outweighs all of that (`cover_worth`).
 - For a click the search widens (1.5x, 2x, 3x, at most 30 m) while men are left without cover. A
   dragged ring is kept as drawn.
 

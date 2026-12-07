@@ -12,7 +12,7 @@
 // area sized by headcount (the ring shown, or wider for many men). A drag points at the
 // expected enemy; a click faces the enemy the men are engaging or, with none known, defends all round.
 // The men get staggered spots filling the area, by role (machine gun on the axis, anti-tank on a flank,
-// submachine guns forward, sniper and medic back). Each man takes cover
+// submachine guns forward, sniper back, medic in the middle). Each man takes cover
 // near his spot if there is any, or lies down, and is put on the game's Hold Position mode. From then on
 // he is a member of a standing defence: his place is remembered, but he is not held to it (the mod's
 // other infantry behaviour, the game and the player's orders all apply, and a man who leaves is let go).
@@ -264,7 +264,7 @@ inline float suits(Role role, bool facing, float forward, float side, float out,
     const float cover = in_cover ? cover_worth : 0.f;
     if (!facing) return cover + (role == Role::medic || role == Role::sniper ? -out : out);
     switch (role) {
-        case Role::medic: return cover - forward - .25f * side; // rearmost, behind the middle
+        case Role::medic: return cover - out - .5f * std::max(forward, 0.f); // the middle, never the front: every man is near
         case Role::sniper: return cover - forward + .25f * side; // back from the front, off to a side: the long view
         case Role::mg: return cover + .5f * forward - side;       // on the axis, a little forward: the widest arc
         case Role::at: return cover + side - .25f * std::fabs(forward); // a flank: the side shot

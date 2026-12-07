@@ -229,7 +229,9 @@ int main() {
                    p::suits(role, false, 0, 0, 0, true) > p::suits(role, false, 0, 0, 1.f, false));
         assert(p::by_claim[0] == R::mg && p::suits(R::rifle, true, 0, 0, 0, true) == 0.f);
         assert(p::suits(R::smg, true, .8f, 0, .8f) > p::suits(R::smg, true, -.8f, 0, .8f));
-        assert(p::suits(R::medic, true, -.8f, 0, .8f) > p::suits(R::medic, true, .2f, 0, .2f));
+        // the medic: the middle of the position, and behind it rather than in front
+        assert(p::suits(R::medic, true, 0, 0, 0) > p::suits(R::medic, true, -.8f, 0, .8f) &&
+               p::suits(R::medic, true, -.5f, 0, .5f) > p::suits(R::medic, true, .5f, 0, .5f));
         assert(p::suits(R::sniper, true, -.6f, .5f, .8f) > p::suits(R::sniper, true, .6f, .5f, .8f));
         assert(p::suits(R::mg, true, .3f, 0, .3f) > p::suits(R::mg, true, .3f, .8f, .9f));
         assert(p::suits(R::at, true, 0, .9f, .9f) > p::suits(R::at, true, .9f, 0, .9f));
