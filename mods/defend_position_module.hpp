@@ -3,7 +3,9 @@
 #include "ai_support_26734796.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <cstring>
 #include <cmath>
 
 // Defend position: the selected men hold a point. The companion file mod (filemod/) lets the player
@@ -334,7 +336,7 @@ inline Vec3 refuge(Vec3 from, Vec3 danger, Vec3 enemy, float distance) {
 } // namespace policy
 
 struct Post {
-    enum class State : Byte { pending, moving, holding, sheltering };
+    enum class State : Byte { pending, moving, holding, sheltering, building };
     s::Identity man{};
     s::Vec3 spot{};  // his place in the area
     s::Vec3 centre{}; // the area's centre and radius: his cover must lie in or just outside it
@@ -362,6 +364,8 @@ struct Post {
     Byte fetched{};          // how often he was sent back to his place from such an absence
     Tick ducked{};           // when he hit the deck for shells falling near; 0 = he is not down for shells
     Address cover_job{}; // the game's own move-to-cover order while he walks to cover; compared, never read
+    Tick settled{};      // when he got to his place
+    bool built{};        // he has had his one try at digging in or putting up the tent
 };
 inline std::atomic<unsigned> stat_posts{}, stat_moves{}, stat_losses{}, stat_shifts{}, stat_refuges{}, stat_ducks{};
 // Set by the host module: what a man is, by what he carries. Unset: everyone is a rifleman.
@@ -388,6 +392,9 @@ inline bool (*fights_armour)(Address actor) = nullptr;
 // The reactions of the standing defence, each switched on its own. Off: the men are placed, put on
 // Hold Position and left alone (the game and the mod's other infantry behaviour still apply).
 inline bool react_shells{}, react_armour{}, react_losses{};
+// Men left in the open dig the game's own foxhole; a medic who carries a tent kit puts up the game's own
+// medic rally tent. Both through the game's own order, at the game's own price.
+inline bool dig_foxholes{}, raise_tent{};
 // How far from his spot a man may take cover, and how far out the enemy is assumed to be, in metres.
 inline constexpr float cover_reach = 15.f, threat_range = 60.f;
 // Set by the host module: puts a man on his belly. Used for a man who found no cover: nobody stays standing.
@@ -404,6 +411,7 @@ inline std::array<Address, 128> ordered_since{};
 inline unsigned ordered_count{};
 inline Moment marker_looked{};
 inline bool marker_waiting{};
+inline bool tent_tried{}; // this defence has had its try at a medic tent
 inline bool ordered(Address actor) {
     return std::find(ordered_since.begin(), ordered_since.begin() + ordered_count, actor) !=
            ordered_since.begin() + ordered_count;
@@ -738,6 +746,7 @@ inline void reset() {
     detail::next_loss = 0;
     detail::last_sweep = detail::last_listen = 0;
     detail::ordered_count = 0;
+    detail::tent_tried = false;
     detail::marker_waiting = false;
     detail::marker_looked = {};
     stat_markers_seen = 0;
@@ -767,7 +776,7 @@ template <class Found> inline void scan(const s::World& w, Found found) {
 // from it, is not walked back to his squad leader. Game thread only, like tick.
 inline bool keeps_place(Address actor) {
     const auto* p = detail::post_of(actor);
-    return p && (p->state == Post::State::holding || p->state == Post::State::sheltering) &&
+    return p && (p->state == Post::State::holding || p->state == Post::State::sheltering || p->state == Post::State::building) &&
            !p->commanded;
 }
 // A command of the player's reached the man (tactical_infantry::commanded): his post ends at his next
@@ -789,6 +798,55 @@ inline void on_command(Address actor) {
     if (d::marker_waiting && d::ordered_count < d::ordered_since.size() && !d::ordered(actor))
         d::ordered_since[d::ordered_count++] = actor;
 }
+// The game's own building orders (interface/action/fortify.set), started for one man as the panel button
+// starts them: the same order object, so the game's price, tools and "may he build this" rules hold.
+// Mapped in research/notes/defend-position-26734796.md.
+namespace build {
+inline constexpr float dig_after = 20.f, build_most = 120.f; // seconds
+inline constexpr float tent_back = 3.f, tent_clear = 3.f;    // metres
+inline Address action(const char* name) {
+    alignas(16) std::byte file[0x80]{};
+    s::native<void (*)(void*, const char*)>(0x564E40)(file, name);
+    const Address found = s::native<Address (*)(void*)>(0xB7B320)(file);
+    s::native<void (*)(void*)>(0x565010)(file);
+    return found;
+}
+// On his list of things he can build (or his list is empty), or he carries the tool for it.
+inline bool may(Address action, Address actor) {
+    return s::native<bool (*)(Address, Address)>(0x1B6DC0)(action, actor);
+}
+// One piece at `at`, turned towards `towards`. True: he has the order.
+inline bool start(Address action, Address actor, s::Vec3 at, s::Vec3 towards) {
+    alignas(16) std::byte params[0xA8]{};
+    s::native<Address (*)(void*)>(0x7A7050)(params);
+    s::native<void (*)(void*, const s::Vec3*)>(0x7A7200)(params, &at);
+    std::memcpy(params + 0x10, &towards, sizeof(towards));
+    Byte one_turned = 0x20;
+    bool given = false;
+    if (Address plan = s::native<Address (*)(std::size_t)>(0x662D40)(0x390)) {
+        s::native<Address (*)(Address, int, void*, Address, float, bool, int, Address)>(0x8FEC20)(
+            plan, 0, params, action + 0x890, read<float>(action, 0x8B8), true, 1, action + 0x8D0);
+        const Address order = s::native<Address (*)(float, Address, Address, Byte*)>(0x8FFF60)(
+            read<float>(action, 0x8C8), plan, action, &one_turned);
+        const struct {
+            std::uint32_t how;
+            std::int32_t tag;
+        } as_ordered{5, read<std::int32_t>(s::base, 0x1584508)};
+        given = order && s::native<Address (*)(Address, Address, const void*)>(0x8047C0)(actor, order, &as_ordered);
+        // Our own hold on the plan; the order has its own.
+        auto* holds = reinterpret_cast<std::atomic<std::int32_t>*>(plan + 8);
+        if (holds->fetch_sub(1) == 1 && (read<Byte>(plan, 0xC) & 1)) {
+            if (read<Byte>(plan, 0xC) & 2)
+                s::native<void (*)(Address)>(0x662AC0)(plan);
+            else
+                read<void (*)(Address, unsigned)>(read<Address>(plan))(plan, 1);
+        }
+    }
+    s::native<void (*)(void*)>(0x565010)(params + 0x30);
+    s::native<void (*)(void*)>(0xB8EE0)(params + 0x20);
+    return given;
+}
+} // namespace build
 inline void tick(const s::World& w, Address actor) {
     namespace d = detail;
     scan(w, [&](Address e) {
@@ -798,6 +856,7 @@ inline void tick(const s::World& w, Address actor) {
             log::write(log::Level::summary, "Defend position: ignored, it works in single-player only");
             return;
         }
+        d::tent_tried = false;
         d::assign(w, e);
     });
     if (!d::post_count) return;
@@ -988,7 +1047,7 @@ inline void tick(const s::World& w, Address actor) {
             // He stays a member of the defence: his place is remembered, he is not held to it.
             note(open ? "in position, prone in the open" : "in position");
             p->state = Post::State::holding;
-            p->since = w.now;
+            p->since = p->settled = w.now;
             p->shifting = false;
             p->returns = 0;
         } else if (s::free_slot(actor) && p->returns < 3 && ours()) {
@@ -1038,6 +1097,48 @@ inline void tick(const s::World& w, Address actor) {
             p->needs_hold = false;
         }
         if (react_armour) watch();
+        // Quiet at his place for a while: time to improve it. One try a man; the game decides whether he
+        // can (his breed's list or the tool, and the price).
+        if (!p->built && (dig_foxholes || raise_tent) && s::live_runtime(w) && !p->ducked &&
+            w.now - p->settled > w.duration(build::dig_after) && s::free_slot(actor) && ours()) {
+            s::Vec3 centre{};
+            float nearest = 0;
+            if (!d::recent(d::impacts, w, p->goal, policy::shell_watch * L, policy::shell_quiet, centre, nearest) &&
+                !d::recent(d::armour, w, p->goal, policy::armour_far * L, policy::armour_quiet, centre, nearest)) {
+                p->built = true;
+                const auto begin = [&](const char* name, s::Vec3 where, const char* what) {
+                    const Address action = build::action(name);
+                    if (!action || !build::may(action, actor) ||
+                        !build::start(action, actor, where, policy::outward(p->threat, where, -2.f * L, where)))
+                        return false;
+                    note(what);
+                    p->state = Post::State::building;
+                    p->since = w.now;
+                    return true;
+                };
+                // The tent: behind the middle of the position, clear of every man's place.
+                if (raise_tent && !d::tent_tried && role_of && role_of(actor) == policy::Role::medic) {
+                    d::tent_tried = true;
+                    // Rows behind the centre, the middle of each first.
+                    const s::Vec3 back = policy::outward(p->threat, p->centre, 1.f, p->centre);
+                    const float bx = back.x - p->centre.x, by = back.y - p->centre.y;
+                    bool begun = false;
+                    for (unsigned i = 0; i < 9 && !begun; ++i) {
+                        const float deep = build::tent_back * (1.f + i / 3 * .5f) * L;
+                        const float side = (i % 3 == 0 ? 0.f : i % 3 == 1 ? 1.f : -1.f) * build::tent_clear * L;
+                        const s::Vec3 where{p->centre.x + bx * deep - by * side, p->centre.y + by * deep + bx * side,
+                                            p->centre.z};
+                        bool clear = true;
+                        for (unsigned k = 0; k < d::post_count; ++k)
+                            clear = clear && (&d::posts[k] == p || !d::near_xy(d::posts[k].goal, where, build::tent_clear * L));
+                        begun = clear && begin("medic_rally", where, "putting up the medic tent");
+                    }
+                    if (begun) break;
+                    note("no medic tent: no tent kit, or no room behind the middle");
+                }
+                if (dig_foxholes && !p->in_cover && begin("foxhole", p->goal, "digging in")) break;
+            }
+        }
         policy::Senses sense{};
         s::Vec3 centre{}, tank{};
         float nearest = 0;
@@ -1100,6 +1201,31 @@ inline void tick(const s::World& w, Address actor) {
             }
             break;
         }
+        }
+        break;
+    }
+    case Post::State::building: {
+        // `since`: when he was given the work. The game's order walks him there, does the work and
+        // ends; shells, armour and his own fight are the game's to weigh while it runs.
+        if (w.now - p->since < w.duration(2.f)) break;
+        // While he works the game holds him (not ours to order) even where his order slot reads free.
+        const bool busy = !s::free_slot(actor) || !ours();
+        if (busy && w.now - p->since < w.duration(build::build_most)) break;
+        if (busy) {
+            release("released: still busy after building");
+            break;
+        }
+        // Done, or it came to nothing: his place again, and the cover that may now be there.
+        s::Vec3 found{};
+        if (!p->in_cover && d::near_xy(at, p->spot, 3.f * L) && (p->cover_job = d::find_cover(w, actor, p, 2.5f, found))) {
+            if (mode() == 1) set_mode(0), p->lifted = true;
+            s::attach(actor, p->cover_job);
+            p->goal = found;
+            p->in_cover = true;
+            walking("dug in, taking the foxhole");
+        } else {
+            again("work done, back to his place");
+            p->returns = 0;
         }
         break;
     }

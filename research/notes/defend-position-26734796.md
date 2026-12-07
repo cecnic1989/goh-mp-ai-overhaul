@@ -79,7 +79,8 @@ cover to a crouch, posture 2; a man in the open stays prone); enemy armour withi
 weapon: out of its sight; a man lost beside him: ask for a better place; else stay. Nobody runs while
 shells fall.
 - Shells and armour are ON by default (owner, 2026-12-07); `[testing] defend_react` in the INI chooses
-  others for a test (bits: 1 shells, 2 armour, 4 losses; read live). Losses is untested and off.
+  others for a test (bits: 1 shells, 2 armour, 4 losses, 8 foxholes, 16 medic tent; default 27; read
+  live). Losses is untested and off.
 - Heavy impacts come from hit_the_dirt's queue (`next_shell`): signal type 5, radius 200 for a 105 mm
   round, published outside the serial section. The queue stamps each with the wall clock, drops its
   oldest when full, and hands out only impacts of the last second; the defence collects them twice a
@@ -121,10 +122,23 @@ shells fall.
 - The two generic hooks (`0x91B360`, `0x91B620`) sit in tactical_infantry's hook set. They do not
   depend on that module's toggle (its `accepting` flag is set whenever the hooks are installed), so
   moving them would only be tidiness; left where they are.
-- Planned next (owner, 2026-12-07): foxholes for the men left in the open, and a medic's aid tent as a
-  bandage refill point, both through the game's own construction and supply mechanisms if they can
-  be driven (`set/interaction_entity/construction/foxhole.inc`; auto_resupply already walks men to
-  supply crates when it is safe and returns a Hold Position man to his post).
+- Foxholes and the medic tent (owner: "go ahead with the recommendation", 2026-12-07; `namespace
+  build`, state `building`): a man 20 s in position, idle, no shells or armour noted near, gets ONE
+  try. A medic (first one of the defence) tries the stock `medic_rally` at the first of nine spots
+  3 to 6 m behind the centre that is 3 m clear of the other men's places; a man in the open tries the
+  stock `foxhole` at his place, turned to the threat. `build::start` makes the stock
+  `Order::eFortifySequence` by hand for that one man (plan `0x8FEC20`, sequence `0x8FFF60`, given
+  with `0x8047C0`, flags 5), so cost, tool and the breed's list are the game's (`build::may` =
+  `0x1B6DC0`). No ghost outline is sent. While he works the game holds him: `s::autonomous` is false
+  though `free_slot` reads true, so "busy" is either. Afterwards: cover within 2.5 m of his spot
+  (the new foxhole) through the usual cover order, else back to his place.
+  In game (sandbox, 8 men, no enemy): no crash in four runs; five dug in 30 s and took their
+  foxholes, the medic's tent stood after 40 s; two men (sniper, one submachine gunner) gave up after
+  8 to 12 s with no hole, in every run the same men: presumably no tool (`take_item`), not checked.
+  Our order does not come through the player-command hook (no release).
+  Not checked: under fire (the game's order just runs; our shell and armour reactions wait for its
+  end); whether resupply or the medic module use the tent as a source; cost when resources are
+  short; a save and load while a man builds.
 
 ### Changes of 2026-12-07 (second round, owner's review)
 - Single-player only, enforced: `runtime::is_host_emit` (`0xC2B740`) is true only with the multiplayer

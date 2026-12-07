@@ -227,6 +227,8 @@ void with_actor_quant(runtime::Address actor, ActorQuantNextFn next, void* ctx) 
         defend_position::react_shells = react & 1;
         defend_position::react_armour = react & 2;
         defend_position::react_losses = react & 4;
+        defend_position::dig_foxholes = react & 8;
+        defend_position::raise_tent = react & 16;
         defend_position::tick(world, actor);
         if (!present()) return;
     }
