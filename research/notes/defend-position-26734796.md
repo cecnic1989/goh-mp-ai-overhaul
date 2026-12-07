@@ -71,10 +71,32 @@ after arriving, Hold Position or not. Men in cover were only spared because cove
 - A normal move order to the posted men: all released at once, and they run (not crawl).
 - Posture codes seen at chassis `+0x2C` / `+0x30`: 0 standing, 1 prone, 2 crouching.
 
+### The soldier's decision (`policy::decide`, tested offline)
+Every tick while he holds his place, from what he notices (`policy::Senses`); the first that applies:
+shells within 45 m in the last 10 s: hit the deck (once), stay; shells over: up again (a man behind
+cover to a crouch, posture 2; a man in the open stays prone); enemy armour within 60 m and no anti-tank
+weapon: out of its sight; a man lost beside him: ask for a better place; else stay. Nobody runs while
+shells fall.
+- The reactions are OFF unless `[testing] defend_react` in the INI asks for them (1 shells, 2 armour,
+  4 losses; read live). Only shells has been tested with the decision function.
+- Heavy impacts come from hit_the_dirt's queue (`next_shell`): signal type 5, radius 200 for a 105 mm
+  round, published outside the serial section. The queue stamps each with the wall clock, drops its
+  oldest when full, and hands out only impacts of the last second; the defence collects them twice a
+  second for all the men (`detail::listen`).
+- Artillery test 2026-12-07 (`local-work/dt.sh launch s2 sandbox shell bags 100`, `DT_REACT=1`; 18
+  rounds of 105 mm walking in on the sandbags, 10 men): all 18 impacts heard, every holding man down
+  in the tick of the first impact (30 to 40 m away), men behind the bags back to a crouch 10 s after the
+  last one. 2 men lost (the same barrage without the reaction: 1 of 12 lost; one run each, so no
+  verdict on casualties; two more runs with the reaction: 3 and 2 lost). In every run: the medics
+  leave for the men knocked down (auto_medic doing its work) and their posts lapse; a man or two
+  shifts a few metres along the bags during the barrage on his own. A man knocked down by a blast
+  lies prone about half a metre from his place with `brain+0x39C` bit 0 set (often bits 17 to 19
+  too), is not autonomous, and stays so for minutes: he is a casualty waiting for the medic, not a
+  man who forgot to get up (letting the defence raise him regardless changed nothing). The scenario's
+  last six rounds fall within 10 m of the bags, so the men at the bags are the ones knocked down.
+
 ### Not done yet
-- Reactions (shells, armour, losses) exist but are switched off (`react_shells`, `react_armour`,
-  `react_losses`); to be rebuilt as a per-soldier decision function and a squad re-plan, one at a time,
-  each tested against an infantry assault, artillery and a tank.
+- Armour and loss reactions are wired to the decision function but untested with it; squad re-plan.
 - A man in cover sometimes shifts a few metres on his own (seen: one anti-tank man, 3 m after 37 s).
 - A medic or a man on a mod errand when the order is given is released and not posted again.
 - "Good view point" in the choice of places; upstairs windows.

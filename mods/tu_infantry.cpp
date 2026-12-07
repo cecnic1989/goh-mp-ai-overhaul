@@ -140,6 +140,7 @@ void on_hooks_enabled(runtime::Address base) {
     };
     defend_position::stand_up = [](runtime::Address actor) { posture(actor, 0); };
     defend_position::go_prone = [](runtime::Address actor) { posture(actor, 1); };
+    defend_position::crouch = [](runtime::Address actor) { posture(actor, 2); };
     const runtime::Address master_ptr = runtime::read<runtime::Address>(base, runtime::table().glob.master_client);
     const runtime::Byte local_pl = runtime::read<runtime::Byte>(base, runtime::table().glob.local_player);
     const auto route = auto_smoke::vehicle::vehicle_control_route(base, master_ptr, local_pl);
@@ -209,6 +210,11 @@ void with_actor_quant(runtime::Address actor, ActorQuantNextFn next, void* ctx) 
     };
     if (!present()) return;
     if (config::active().modules.defend_position) {
+        // The reactions are switched on for tests only, by [testing] defend_react in the INI.
+        const auto react = config::active().defend_react;
+        defend_position::react_shells = react & 1;
+        defend_position::react_armour = react & 2;
+        defend_position::react_losses = react & 4;
         defend_position::tick(world, actor);
         if (!present()) return;
     }

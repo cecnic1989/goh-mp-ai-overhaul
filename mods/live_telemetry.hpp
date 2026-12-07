@@ -112,6 +112,7 @@ template <class Settings> class PublishedSettings {
     bool suppress_cursor_grab_{};
     std::uint32_t restart_seq_{};
     std::uint32_t quit_seq_{};
+    std::uint32_t defend_react_{};
     std::mutex mutex_;
     std::vector<std::unique_ptr<Settings>> thread_copies_;
     std::atomic<std::uint64_t> generation_{};
@@ -136,6 +137,7 @@ public:
         suppress_cursor_grab_ = next.suppress_cursor_grab;
         restart_seq_ = next.restart_seq;
         quit_seq_ = next.quit_seq;
+        defend_react_ = next.defend_react;
         generation_.fetch_add(1, std::memory_order_release);
     }
     Settings& view(Settings& startup) {
@@ -163,6 +165,7 @@ public:
             copy->suppress_cursor_grab = suppress_cursor_grab_;
             copy->restart_seq = restart_seq_;
             copy->quit_seq = quit_seq_;
+            copy->defend_react = defend_react_;
             seen = generation_.load(std::memory_order_relaxed);
         }
         return *copy;

@@ -108,8 +108,22 @@ int main() {
         namespace p = dp::policy;
         const auto near_value = [](float a, float b) { return std::fabs(a - b) < .01f; };
         const s::Vec3 start{100.f, 200.f, 7.f};
-        // shelling: one impact on top of him or two close by; a single near miss is not, nor is none
-        assert(p::shelled(1, 8.f) && p::shelled(2, 18.f) && !p::shelled(1, 15.f) && !p::shelled(0, 0.f));
+        { // the soldier's decision
+            using A = p::Act;
+            assert(p::decide({}) == A::stay);
+            // shells: down once, then he stays down while they fall, and gets up when they stop
+            assert(p::decide({.shells = 1}) == A::hit_deck && p::decide({.shells = 3, .down = true}) == A::stay);
+            assert(p::decide({.down = true}) == A::get_up);
+            // nobody runs while shells fall, whatever else he sees
+            assert(p::decide({.shells = 1, .down = true, .armour_close = true, .beside_loss = true}) == A::stay);
+            // armour: only a man who cannot fight it breaks its line of sight
+            assert(p::decide({.armour_close = true}) == A::break_sight);
+            assert(p::decide({.armour_close = true, .fights_armour = true}) == A::stay);
+            // a loss beside him: the squad is asked, armour comes first
+            assert(p::decide({.beside_loss = true}) == A::ask_squad);
+            assert(p::decide({.armour_close = true, .beside_loss = true}) == A::break_sight);
+            assert(p::decide({.armour_close = true, .fights_armour = true, .beside_loss = true}) == A::ask_squad);
+        }
         { // the refuge lies away from the danger and away from the enemy, at the asked distance
             const s::Vec3 man{0, 0, 0}, r = p::refuge(man, {10, 0, 0}, {0, 10, 0}, 100.f);
             assert(r.x < -60.f && r.y < -60.f && near_value(std::hypot(r.x, r.y), 100.f));

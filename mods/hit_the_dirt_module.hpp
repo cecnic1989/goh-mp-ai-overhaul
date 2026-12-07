@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ai_support_26734796.hpp"
+#include <chrono>
 #include <mutex>
 
 namespace goh::hit_the_dirt {
@@ -43,10 +44,15 @@ struct Trap {
 };
 
 inline std::mutex mutex;
-// Heavy impacts not yet collected by next_shell(), in arrival order; guarded by `mutex`.
+// Heavy impacts not yet collected by next_shell(), oldest first; guarded by `mutex`. Each carries the
+// wall-clock time it was heard: nobody may be collecting, and an old impact must not pass for a new one.
 inline constexpr float shell_signal = 150.f;
-inline std::array<s::Vec3, 32> shells{};
-inline std::size_t shell_count{};
+struct Shell {
+    s::Vec3 at{};
+    std::chrono::steady_clock::time_point heard{};
+};
+inline std::array<Shell, 32> shells{};
+inline std::size_t shell_head{}, shell_count{};
 inline std::array<Blast, 64> blasts{};
 inline std::size_t head{}, count{};
 inline Address scene{};
@@ -79,11 +85,15 @@ inline void publish(const SignalDesc* desc, Address source, const s::Vec3* pos, 
     runtime::HookGuard frame(gate);
     s::World w{};
     // Artillery impacts are published outside the serial section and with a smaller signal radius than
-    // the blasts above (a 105 mm round: type 5, radius 200 units). Queue the bare position; the reader
-    // stamps the time. Nothing of the game is read here.
+    // the blasts above (a 105 mm round: type 5, radius 200 units). Queue the bare position; nothing of
+    // the game is read here. A full queue drops its oldest.
     if (enabled() && desc && desc->type == 5 && pos && sim::finite(*pos) && desc->radius >= shell_signal) {
         std::lock_guard<std::mutex> lock(mutex);
-        if (shell_count < shells.size()) shells[shell_count++] = *pos;
+        shells[(shell_head + shell_count) % shells.size()] = {*pos, std::chrono::steady_clock::now()};
+        if (shell_count == shells.size())
+            shell_head = (shell_head + 1) % shells.size();
+        else
+            ++shell_count;
     }
     if (authorized_thread() && desc && desc->type == 5 && pos && sim::finite(*pos) && std::isfinite(desc->radius) &&
         (!source || !(read<Byte>(source, 0x3a) & 1)) && sim::world(image, w) && desc->radius >= 15.f * w.length) {
@@ -111,12 +121,20 @@ inline bool near_blast(const s::World& w, s::Vec3 actor) {
     }
     return false;
 }
-// Takes one heavy impact off the queue; false when it is empty.
+// Takes the oldest heavy impact of the last few seconds off the queue; false when there is none.
+// (Collected twice a second of game time: the margin covers slow motion.)
 inline bool next_shell(s::Vec3& where) {
     std::lock_guard<std::mutex> lock(mutex);
-    if (!shell_count) return false;
-    where = shells[--shell_count];
-    return true;
+    const auto now = std::chrono::steady_clock::now();
+    while (shell_count) {
+        const Shell shell = shells[shell_head];
+        shell_head = (shell_head + 1) % shells.size();
+        --shell_count;
+        if (now - shell.heard > std::chrono::seconds(5)) continue;
+        where = shell.at;
+        return true;
+    }
+    return false;
 }
 // Reserve private state before calling the replicating setter (which can re-enter).
 inline bool claim_reaction(const s::World& w, Address actor, Address brain) {

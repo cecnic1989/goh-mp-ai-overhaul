@@ -235,22 +235,33 @@ inline constexpr float away_metres = 6.f, away_seconds = 20.f;
 inline bool may_shift(bool beside_loss, bool looked_recently, bool another_moving, bool orderable) {
     return beside_loss && !looked_recently && !another_moving && orderable;
 }
-// Shelling. Most of a barrage misses: rounds 15 m and more away did no harm in tests, rounds within
-// 10 m killed men even behind sandbags. So only the men actually being hit leave (owner: "we don't want
-// everyone to abandon positions"): one impact within shell_hit of a man's place, or two within
-// shell_close inside shell_memory seconds, and he makes a short run to a refuge shell_clear from where
-// they fall. Everyone else stays.
-// Armour: an enemy armoured vehicle seen within armour_close, and a man without an anti-tank weapon
-// gets out of its sight, armour_back metres back. He returns when it has been quiet for the given time.
-inline constexpr float shell_watch = 45.f, shell_close = 20.f, shell_hit = 12.f, shell_clear = 30.f,
-                       shell_memory = 20.f, shell_quiet = 25.f;
+// The soldier's own decision, taken every tick while he holds his place; the first that applies wins.
+// (The player's order comes before all of it: see tick.) What he notices:
+struct Senses {
+    unsigned shells{};    // heavy impacts within shell_watch of his place in the last duck_seconds
+    bool down{};          // he is down for shells already
+    bool armour_close{};  // an enemy armoured vehicle seen within armour_close
+    bool fights_armour{}; // he carries an anti-tank weapon
+    bool beside_loss{};   // a man of the defence fell close to his place lately
+};
+enum class Act : Byte { stay, hit_deck, get_up, break_sight, ask_squad };
+// Shells: he hits the deck and stays where he is (most of a barrage misses, and a running man is the
+// easier victim; owner: "we don't want everyone to abandon positions"), and gets up when it is over.
+// Armour close and nothing to fight it with: out of its sight. A man lost beside him: his place may
+// have become bad, the squad is asked for a better one. Nothing of that: he stays.
+inline Act decide(const Senses& s) {
+    if (s.shells) return s.down ? Act::stay : Act::hit_deck;
+    if (s.down) return Act::get_up;
+    if (s.armour_close && !s.fights_armour) return Act::break_sight;
+    if (s.beside_loss) return Act::ask_squad;
+    return Act::stay;
+}
+// Armour: a man without an anti-tank weapon goes armour_back metres back, out of its sight, and
+// returns when it has been quiet for armour_quiet.
+inline constexpr float shell_watch = 45.f, duck_seconds = 10.f, shell_quiet = 25.f;
 inline constexpr float armour_close = 60.f, armour_far = 90.f, armour_back = 30.f, armour_quiet = 60.f;
 inline constexpr float refuge_reach = 12.f;
 enum class Refuge : Byte { none, shells, armour };
-// `impacts`: how many fell within shell_close of his place lately; `nearest_metres`: the closest of them.
-inline bool shelled(unsigned impacts, float nearest_metres) {
-    return impacts >= 2 || (impacts && nearest_metres <= shell_hit);
-}
 // Where to run: away from the danger and away from the enemy, `distance` from `from`.
 inline Vec3 refuge(Vec3 from, Vec3 danger, Vec3 enemy, float distance) {
     const auto unit = [](float x, float y) {
@@ -288,7 +299,7 @@ struct Post {
     Tick looked{};   // when he last looked for a better place; 0 = never
     policy::Refuge refuge{}; // why he left his place for a refuge, while he is going to or in one
     Tick quiet{};            // sheltering: when the danger was last noticed
-    Tick ducked{};           // when he last hit the deck for shells falling near; 0 = never
+    Tick ducked{};           // when he hit the deck for shells falling near; 0 = he is not down for shells
     Address cover_job{}; // the game's own move-to-cover order while he walks to cover; compared, never read
 };
 inline std::atomic<unsigned> stat_posts{}, stat_moves{}, stat_losses{}, stat_shifts{}, stat_refuges{}, stat_ducks{};
@@ -317,6 +328,7 @@ inline constexpr float cover_reach = 15.f, threat_range = 60.f;
 // Set by the host module: puts a man on his belly. Used for a man who found no cover: nobody stays standing.
 inline void (*go_prone)(Address actor) = nullptr;
 inline void (*stand_up)(Address actor) = nullptr; // back on his feet
+inline void (*crouch)(Address actor) = nullptr;   // up on one knee, behind his cover
 
 namespace detail {
 inline constexpr unsigned max_men = 32;
@@ -435,6 +447,18 @@ inline unsigned recent(const std::array<Sighting, N>& list, const s::World& w, s
     }
     if (n) centre = {centre.x / static_cast<float>(n), centre.y / static_cast<float>(n), at.z};
     return n;
+}
+// Collects the heavy impacts heard since the last call, for all the men. Twice a second.
+inline Tick last_listen{};
+inline void listen(const s::World& w) {
+    if (!react_shells || (last_listen && w.now - last_listen < w.duration(.5f))) return;
+    last_listen = w.now;
+    s::Vec3 where{};
+    while (next_shell && next_shell(where)) {
+        remember(impacts, next_impact, w, where, .5f * w.length, false);
+        log::write(log::Level::verbose, "DEFEND-IMPACT at=(%.0f %.0f)", static_cast<double>(where.x),
+                   static_cast<double>(where.y));
+    }
 }
 inline bool permit(const s::World&, Address actor, Address order) {
     const auto* p = post_of(actor);
@@ -621,7 +645,7 @@ inline void reset() {
     detail::next_impact = detail::next_armour = 0;
     detail::losses = {};
     detail::next_loss = 0;
-    detail::last_sweep = 0;
+    detail::last_sweep = detail::last_listen = 0;
     stat_markers_seen = 0;
 }
 // Finds markers not seen before and passes each to `found`. Scans at most twice a second of game time.
@@ -663,6 +687,7 @@ inline void tick(const s::World& w, Address actor) {
     });
     if (!d::post_count) return;
     d::sweep(w);
+    d::listen(w);
     auto* p = d::post_of(actor);
     if (!p) return;
     const auto note = [&](const char* what) { // the verification scripts read these lines
@@ -690,6 +715,7 @@ inline void tick(const s::World& w, Address actor) {
     };
     const auto walking = [&](const char* what) {
         note(what);
+        p->ducked = 0;
         p->state = Post::State::moving;
         p->since = w.now;
         ++stat_moves;
@@ -714,15 +740,8 @@ inline void tick(const s::World& w, Address actor) {
     const s::Vec3 at = s::pos(actor);
     const float L = w.length;
     // Every member reports what he notices, for all of them.
-    const auto watch = [&](s::Vec3 around) {
+    const auto watch = [&] {
         s::Vec3 where{};
-        while (next_shell && next_shell(where)) {
-            d::remember(d::impacts, d::next_impact, w, where, .5f * L, false);
-            log::write(log::Level::verbose, "DEFEND-IMPACT at=(%.0f %.0f) %.0f m from man=%u",
-                       static_cast<double>(where.x), static_cast<double>(where.y),
-                       static_cast<double>(std::hypot(where.x - around.x, where.y - around.y) / L),
-                       read<unsigned>(actor, 0xC0));
-        }
         if (armour_seen && armour_seen(w, actor, policy::armour_far * L, where))
             d::remember(d::armour, d::next_armour, w, where, 8.f * L, true);
     };
@@ -760,16 +779,7 @@ inline void tick(const s::World& w, Address actor) {
         return true;
     };
     // Shells falling on him, or armour close: true when he set off for a refuge.
-    const auto flee = [&](s::Vec3 around) {
-        s::Vec3 centre{};
-        float nearest = 0;
-        const unsigned shells =
-            react_shells ? d::recent(d::impacts, w, around, policy::shell_close * L, policy::shell_memory, centre, nearest) : 0;
-        if (policy::shelled(shells, nearest / L)) {
-            const float gap = std::hypot(at.x - centre.x, at.y - centre.y) / L;
-            return take_refuge(policy::Refuge::shells, centre, std::clamp(policy::shell_clear - gap, 15.f, 30.f),
-                               "shelled, leaving for a refuge");
-        }
+    const auto flee = [&] {
         s::Vec3 tank{};
         if (react_armour && armour_seen && !(fights_armour && fights_armour(actor)) &&
             armour_seen(w, actor, policy::armour_close * L, tank))
@@ -882,39 +892,63 @@ inline void tick(const s::World& w, Address actor) {
             if (mode() == 0) set_mode(1);
             p->needs_hold = false;
         }
-        if (react_shells || react_armour) watch(p->goal);
-        if (flee(p->goal)) break;
-        { // Shells falling anywhere near the position: everyone who stays hits the deck (owner's idea).
-            s::Vec3 centre{};
-            float nearest = 0;
-            if (react_shells && d::recent(d::impacts, w, p->goal, policy::shell_watch * L, 4.f, centre, nearest) &&
-                (!p->ducked || w.now - p->ducked > w.duration(8.f)) && go_prone && s::live_runtime(w) && ours()) {
-                p->ducked = w.now;
-                go_prone(actor);
-                ++stat_ducks;
-                note("shells near, hitting the deck");
+        if (react_armour) watch();
+        policy::Senses sense{};
+        s::Vec3 centre{}, tank{};
+        float nearest = 0;
+        if (react_shells)
+            sense.shells = d::recent(d::impacts, w, p->goal, policy::shell_watch * L, policy::duck_seconds, centre, nearest);
+        sense.down = p->ducked != 0;
+        sense.armour_close = react_armour && armour_seen && armour_seen(w, actor, policy::armour_close * L, tank);
+        sense.fights_armour = fights_armour && fights_armour(actor);
+        sense.beside_loss = react_losses && d::lost_near(p->goal);
+        auto act = policy::decide(sense);
+        // No way out of the armour's sight: the next thing he would do without it.
+        if (act == policy::Act::break_sight &&
+            !take_refuge(policy::Refuge::armour, tank, policy::armour_back, "armour close, getting out of sight")) {
+            sense.armour_close = false;
+            act = policy::decide(sense);
+        }
+        switch (act) {
+        case policy::Act::stay:
+        case policy::Act::break_sight: break;
+        case policy::Act::hit_deck:
+            if (!go_prone || !s::live_runtime(w) || !ours()) break;
+            p->ducked = w.now;
+            go_prone(actor);
+            ++stat_ducks;
+            note("shells near, hitting the deck");
+            break;
+        case policy::Act::get_up:
+            if (s::live_runtime(w) && !ours()) break; // a man knocked down by a blast stays down
+            p->ducked = 0;
+            // A man in the open stays on his belly; behind cover he comes up to fire over it.
+            if (p->in_cover && crouch && s::live_runtime(w)) crouch(actor);
+            note("shelling over");
+            break;
+        case policy::Act::ask_squad: {
+            const bool looked = p->looked && w.now - p->looked < w.duration(policy::shift_seconds);
+            if (!policy::may_shift(true, looked, d::someone_shifting(), s::free_slot(actor) && ours())) break;
+            p->looked = w.now;
+            // Take cover against the enemy he is fighting now, if he has one.
+            if (const auto target = d::engaged_subject(actor, read<Address>(actor, 0xdc8))) {
+                const auto seen = read<std::array<float, 2>>(target, 0x28);
+                if (std::isfinite(seen[0]) && std::isfinite(seen[1]) && (seen[0] != 0.f || seen[1] != 0.f))
+                    p->threat = {seen[0], seen[1], p->threat.z};
             }
+            s::Vec3 found{};
+            if ((p->cover_job = d::find_cover(w, actor, p, cover_reach, found))) {
+                s::attach(actor, p->cover_job);
+                p->goal = found;
+                p->in_cover = true;
+                p->shifting = true;
+                ++stat_shifts;
+                walking("shifting away from a lost position");
+            } else {
+                note("beside a lost position, no better place");
+            }
+            break;
         }
-        const bool looked = p->looked && w.now - p->looked < w.duration(policy::shift_seconds);
-        if (!react_losses || !d::lost_near(p->goal)) break; // the common case, checked first: the rest costs more
-        if (!policy::may_shift(true, looked, d::someone_shifting(), s::free_slot(actor) && ours())) break;
-        p->looked = w.now;
-        // Take cover against the enemy he is fighting now, if he has one.
-        if (const auto target = d::engaged_subject(actor, read<Address>(actor, 0xdc8))) {
-            const auto seen = read<std::array<float, 2>>(target, 0x28);
-            if (std::isfinite(seen[0]) && std::isfinite(seen[1]) && (seen[0] != 0.f || seen[1] != 0.f))
-                p->threat = {seen[0], seen[1], p->threat.z};
-        }
-        s::Vec3 found{};
-        if ((p->cover_job = d::find_cover(w, actor, p, cover_reach, found))) {
-            s::attach(actor, p->cover_job);
-            p->goal = found;
-            p->in_cover = true;
-            p->shifting = true;
-            ++stat_shifts;
-            walking("shifting away from a lost position");
-        } else {
-            note("beside a lost position, no better place");
         }
         break;
     }
@@ -926,7 +960,7 @@ inline void tick(const s::World& w, Address actor) {
             if (w.now - p->since > w.duration(policy::away_seconds)) release("left the refuge");
             break;
         }
-        watch(at);
+        watch();
         s::Vec3 centre{};
         float nearest = 0;
         const bool shells = p->refuge == policy::Refuge::shells;
@@ -935,7 +969,7 @@ inline void tick(const s::World& w, Address actor) {
                    : d::recent(d::armour, w, p->spot, policy::armour_far * L, policy::armour_quiet, centre, nearest) != 0)
             p->quiet = w.now;
         // Shells following him here: on again, but not at every bang.
-        if (w.now - p->looked > w.duration(6.f) && flee(at)) {
+        if (w.now - p->looked > w.duration(6.f) && flee()) {
             p->looked = w.now;
             break;
         }

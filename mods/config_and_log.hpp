@@ -116,6 +116,8 @@ struct Settings {
     bool hot_reload{false};
     std::uint32_t restart_seq{0};
     std::uint32_t quit_seq{0};
+    // Defend position reactions under test, off unless asked for: 1 shells, 2 armour, 4 losses.
+    std::uint32_t defend_react{0};
     std::string auto_mission;
     LogLevel log_level{LogLevel::summary};
     std::string log_filename{"goh_ai.log"};
@@ -280,6 +282,8 @@ inline Settings parse_ini(std::string_view text) {
                             s.restart_seq = detail::parse_u32(val, s.restart_seq, 0u, UINT32_MAX);
                         } else if (key == "quit_seq") {
                             s.quit_seq = detail::parse_u32(val, s.quit_seq, 0u, UINT32_MAX);
+                        } else if (key == "defend_react") {
+                            s.defend_react = detail::parse_u32(val, s.defend_react, 0u, 7u);
                         } else if (key == "auto_mission") {
                             const std::string low = detail::to_lower(val);
                             if (low.empty() || low == "off" || low == "none" || low == "false")
