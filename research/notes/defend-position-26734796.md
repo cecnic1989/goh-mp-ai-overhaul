@@ -171,6 +171,28 @@ shells fall.
   points scale by 2/3 about the screen centre. `local-work/NOGUARD` switches the PC-in-use guards off
   (owner, 2026-12-07). Wait 30 s after the mission's BEGIN mark before the first click.
 
+### Foxholes and the medic zone: can the DLL start a stock fortify action? (static study, 2026-12-07)
+Nothing below was run in game. Helper: `local-work/re/rt.py` (RTTI name to vtable, slots, xrefs).
+- The game already has both: `foxhole` (macro "digging": 30 s, cost 1, item "foxhole", installs
+  `soldier_foxhole`) and `auto_medic_place_flag` (installs `medic_zone`, the vanilla medic tent:
+  `Entity::eMedicTentExtender`), in `interface/action/fortify.set`.
+- Every `{Action}` of that file is an `Interface::Action::eFortify` (vtable `0x1143760`, base
+  `eCustom` `0x1143650`). Registry: vector at `0x15CDEE0`/`0x15CDEE8`; lookup `0xB7B320(name*)`
+  (name object at `action+0x400`).
+- Stock path (what the panel does): eFortify slot 18 `0x1B7200(action, selection, params, flags)`
+  picks the actors (`0xB90C40`), allocates a shared plan (0x390 bytes, ctor `0x8FEC20`, eight
+  arguments not mapped), and gives each actor an `Order::eFortifySequence` (vtable `0x110BAD8`, ctor
+  `0x8FFF60`) through `0x8047C0(actor, order, &flags)` (brain vt `+0x90`). The sequence's update
+  (`0x900050`) checks and spends the cost (`Actor::eResourcesExtender`, float `+0x8C`), checks the
+  soldier's `fortifications` list, and attaches the working order as its child.
+- The working order: `Order::eCustomActionOrder` (vtable `0x1143C38`), plain factory
+  `0xB7F4A0(action*, params*, flagbyte*)`. Params are 0xA8 bytes (ctor `0x7A7050`): `+0` type
+  (0 point, 2 entity), `+4` and `+0x10` vec3 (install yaw = atan2 between them), `+0x20` entity ref,
+  `+0x30` filename. Each instruction is a class (`install`: execute `0xB806A0`).
+- Verdict: feasible with more work. A bare custom order would probably skip cost and the
+  fortifications check (free foxholes: not wanted) and is unverified outside its sequence parent; the
+  honest way is the stock sequence, which needs the plan constructor mapped.
+
 ## History and findings (older sections, kept for the addresses and measurements)
 
 ## Input: the marker entity (as first built, two buttons)
