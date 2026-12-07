@@ -272,6 +272,11 @@ Nothing below was run in game. Helper: `local-work/re/rt.py` (RTTI name to vtabl
   others hit the deck at once, no crash. Tent (switched on for the test): up in 40 s, the medic back
   at his cover. Not rerun after the 20 m cap.
 
+- Spacing again (owner, 2026-12-07: "a lot more spread out still"): `open_gap` 10 m (rows 10 m
+  abreast, 9 m deep), `room` 118 m2 a man for a click (12 men: a 21 m ring), row passes at 100, 75,
+  50 and 30 % (`close_rows`, 3 m). A dragged ring is still kept as drawn (`packed` 11 m2 a man). In
+  game: five men on open ground 9.5 to 10.4 m apart, three with shovels dug in.
+
 ## History and findings (older sections, kept for the addresses and measurements)
 
 ## Input: the marker entity (as first built, two buttons)

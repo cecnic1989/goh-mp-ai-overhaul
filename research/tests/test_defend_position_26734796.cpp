@@ -156,7 +156,7 @@ int main() {
         }
         assert(!near_value(p::area_spot(start, 100.f, 1, 4, 1.2f).x, p::area_spot(start, 100.f, 1, 4).x));
         // the area: the 5 m ring shown, or `room` square metres a man
-        assert(near_value(p::area_radius(2, 20.f), 100.f));
+        assert(near_value(p::area_radius(2, 20.f), std::sqrt(2 * p::room / 3.14159265f) * 20.f) && p::area_radius(1, 20.f) >= 100.f);
         assert(near_value(p::area_radius(16, 20.f), std::sqrt(16 * p::room / 3.14159265f) * 20.f));
         { // the plan: cover first, only its shielded side, the rest of the men behind the cover line
             const p::Vec3 centre{0, 0, 3.f}, north{0, 1.f, 0}; // the threat is to the north (+y)
@@ -188,9 +188,9 @@ int main() {
                 assert(six[0].cover && six[0].at.y == 400.f);
                 for (unsigned i = 1; i < 6; ++i) assert(!six[i].cover && std::hypot(six[i].at.x, six[i].at.y) <= 120.01f);
             }
-            { // room enough (a 12 m ring): the men in the open lie 5 m from one another, 2.5 m from cover
+            { // room enough (a 30 m ring): the men in the open lie open_gap from one another, 2.5 m from cover
                 std::array<p::Planned, 12> wide{};
-                p::plan(centre, 240.f, north, places.data(), static_cast<unsigned>(places.size()), 12, 20.f, wide.data());
+                p::plan(centre, 600.f, north, places.data(), static_cast<unsigned>(places.size()), 12, 20.f, wide.data());
                 for (unsigned i = 0; i < 12; ++i)
                     for (unsigned j = i + 1; j < 12; ++j) {
                         const float apart = std::hypot(wide[i].at.x - wide[j].at.x, wide[i].at.y - wide[j].at.y);

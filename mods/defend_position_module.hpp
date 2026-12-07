@@ -152,7 +152,7 @@ inline Vec3 area_spot(Vec3 centre, float radius, unsigned i, unsigned n, float p
     return {centre.x + r * std::cos(a), centre.y + r * std::sin(a), centre.z};
 }
 // The area to hold: the ring the player dragged, or for a click wider at `room` square metres a man.
-inline constexpr float room = 28.f; // men in the open about 5 m apart, the game's own foxhole spacing
+inline constexpr float room = 118.f; // men in the open about 10 m apart
 inline float area_radius(unsigned men, float metre) {
     return std::max(ring_metres, std::sqrt(static_cast<float>(men) * room / (turn / 2))) * metre;
 }
@@ -188,10 +188,10 @@ struct Planned {
     bool cover;
 };
 inline constexpr float gap = 2.f, lane = 2.f; // metres
-// Men in the open: 5 m from one another (one shell, one man; and each may dig a foxhole, which the
-// game spaces 5 m), 2.5 m from a man in cover. Rows are staggered, so 4.5 m between rows keeps the 5 m.
-inline constexpr float open_gap = 5.f, cover_gap = 2.5f, behind = 4.5f, abreast = 5.f;
-inline constexpr float close_rows = .6f; // the closest rows, as a share of that: 3 m
+// Men in the open: 10 m from one another (one shell, one man; each may dig a foxhole there), 2.5 m
+// from a man in cover. Rows are staggered, so 9 m between rows keeps the 10 m.
+inline constexpr float open_gap = 10.f, cover_gap = 2.5f, behind = 9.f, abreast = 10.f;
+inline constexpr float close_rows = .3f; // the closest rows, as a share of that: 3 m
 inline constexpr float reach_most = 20.f; // how far from the centre the plan may look for cover, in metres
 // `cover_within`: cover may be taken this far from the centre (a click lets the plan look further out
 // for it); the men in the open always lie inside `radius`.
@@ -245,7 +245,7 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
     const bool front = facing.x != 0.f || facing.y != 0.f;
     const bool rows = front && lined;
     // Rows at the full spacing if all the men fit so; in a smaller ring, closer rows.
-    for (const float tight : {1.f, (1.f + close_rows) / 2, close_rows}) {
+    for (const float tight : {1.f, .75f, .5f, close_rows}) {
         if (made == n) break;
         made = covers;
         const unsigned per_row = std::max(1u, static_cast<unsigned>(2 * radius / (abreast * tight * metre)));
@@ -265,7 +265,7 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
     }
     // No room left behind the line: the free spots of the even spread, those not in front of a man in
     // cover first, and in a ring too small for the usual gap, closer together.
-    for (const float apart : {open_gap, cover_gap, gap, gap / 2, .1f})
+    for (const float apart : {open_gap, open_gap * .75f, open_gap / 2, cover_gap, gap, gap / 2, .1f})
         for (const bool anywhere : {false, true})
             for (unsigned i = 0; i < n && made < n; ++i) {
                 const Vec3 at = area_spot(centre, radius, i, n);
