@@ -217,6 +217,18 @@ Nothing below was run in game. Helper: `local-work/re/rt.py` (RTTI name to vtabl
 - Verdict: feasible with more work; untested in game. Guessed parts: yaw convention, flag 0x20 being
   enough, the skipped outline, who destroys the sequence's plan reference.
 
+- The game already has the owner's tent (game files, 2026-12-07): action `medic_rally`
+  (`building_expendable`: 30 s, cost 1, uses up one `tent_kit` item, panel `right_emplacement.set`)
+  builds entity `medic_rally` (`construction/_military/medic_rally`), which includes
+  `properties/resupply.inc` with `("supply_medic")` and an inventory box, so it is a medical supply
+  point. Its props include `medic_tent`, the one our rules say not to reuse on entities of our own;
+  building the stock entity through the stock action is a different thing, but check what the prop
+  does there before relying on it. Separate from it: `auto_medic_place_flag` installs `medic_zone`
+  (a 10 m zone marker, no cost, no item). Breeds list what a soldier may build
+  (`fortifications "foxhole" "medic_rally" ...`); perks in `set/breed/presets/perks/skills.inc` add
+  more. Not checked: which sandbox men carry `tent_kit` or `foxhole` items, and whether
+  auto_resupply already treats a `medic_rally` as a source.
+
 ## History and findings (older sections, kept for the addresses and measurements)
 
 ## Input: the marker entity (as first built, two buttons)
