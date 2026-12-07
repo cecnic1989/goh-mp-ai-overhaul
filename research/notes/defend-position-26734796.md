@@ -251,6 +251,13 @@ Nothing below was run in game. Helper: `local-work/re/rt.py` (RTTI name to vtabl
   dragged ring is kept down to 11 m2 a man (`packed`). In game: 8 men on open ground at `room` 22 lay
   4.1 to 4.7 m apart (hence 28, not rerun), five dug in; sandbag ring 7 men PASS.
 
+- The tool (2026-12-07): the men who gave up had no shovel (German breeds: riflemen, machine gunners
+  and some others carry one; sniper, medic and most submachine gunners do not). `build::has_tool`
+  asks the game the way the second half of `0x1B6DC0` does (inventory `0x7E0420`, iterator
+  `0x7E1CE0`/`0x7E2220`/`0x7E2030`/`0x7E1EC0`, the action's item filter at `action+0xC8`), so a man
+  without the tool is not told to build. In game at 28 m2 a man: seven men 4.6 to 5.3 m apart, the
+  three with shovels dug in, nobody got up for nothing; sandbag ring PASS.
+
 ## History and findings (older sections, kept for the addresses and measurements)
 
 ## Input: the marker entity (as first built, two buttons)

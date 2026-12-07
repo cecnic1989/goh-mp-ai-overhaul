@@ -830,6 +830,27 @@ inline Address action(const char* name) {
 inline bool may(Address action, Address actor) {
     return s::native<bool (*)(Address, Address)>(0x1B6DC0)(action, actor);
 }
+// Does he carry the tool the action asks for (a shovel for a foxhole, a tent kit for the tent)? The
+// game's own answer, as the second half of 0x1B6DC0 gives it; an action that names no tool: yes.
+// Without this a man with no shovel gets up, finds he cannot dig and lies down again.
+inline bool has_tool(Address action, Address actor) {
+    if (read<Address>(action, 0x3E0) == read<Address>(action, 0x3E8)) return true;
+    const Address box = s::native<Address (*)(Address)>(0x7E0420)(actor);
+    if (!box) return false;
+    alignas(16) std::byte found[0x340]{}, items[0x80]{}, scratch[0x80]{};
+    s::native<void (*)(void*)>(0x565830)(found);
+    s::native<void (*)(void*, Address)>(0x7E1CE0)(items, box);
+    if (s::native<bool (*)(void*, Address, int, void*)>(0x7E2220)(items, action + 0xC8, 0, scratch)) {
+        const Address item = read<Address>(s::native<Address (*)(void*)>(0x7E2030)(items));
+        s::native<void (*)(void*, Address)>(0x565D30)(found, item + 0xEC8);
+    }
+    s::native<void (*)(void*)>(0x7E1EC0)(items);
+    Address first{}, last{};
+    std::memcpy(&first, found + 0x318, sizeof(first));
+    std::memcpy(&last, found + 0x320, sizeof(last));
+    s::native<void (*)(void*)>(0x565A30)(found);
+    return first != last;
+}
 // One piece at `at`, turned towards `towards`. True: he has the order.
 inline bool start(Address action, Address actor, s::Vec3 at, s::Vec3 towards) {
     alignas(16) std::byte params[0xA8]{};
@@ -1123,7 +1144,7 @@ inline void tick(const s::World& w, Address actor) {
                 p->built = true;
                 const auto begin = [&](const char* name, s::Vec3 where, const char* what) {
                     const Address action = build::action(name);
-                    if (!action || !build::may(action, actor) ||
+                    if (!action || !build::may(action, actor) || !build::has_tool(action, actor) ||
                         !build::start(action, actor, where, policy::outward(p->threat, where, -2.f * L, where)))
                         return false;
                     note(what);
