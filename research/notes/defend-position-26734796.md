@@ -324,9 +324,10 @@ the spot (a crouching man's eyes) to 1 m above the ground 40, 80 and 120 m out a
 rays with no ground, building or vehicle in between (men and soft materials pass). A spot sees with
 two of three clear. All-round, a man looks straight out from the centre.
 
-`policy::plan` takes a `sees(at)` for spots in the open only. Order of tries: seeing spots at 10 m,
-seeing spots at 7.5 m, then any spot at 10, 7.5, 5, 3 m. With no cover, the even spread is kept when
-every spot sees, and again when too few do. Cover places are not asked: a ray from the place itself
+`policy::plan` takes a `sees(at)` for spots in the open only. Order of tries: every man on a seeing
+spot at 10 m, then at 7.5 m; then at 10, 7.5, 5, 3 m the seeing spots first and the rest of the men
+wherever there is room. With no cover, the even spread is kept when every spot sees, and again when
+none does. Cover places are not asked: a ray from the place itself
 starts behind its own object.
 
 Sandbox, click at the sandbags (eight men):
@@ -338,7 +339,21 @@ Sandbox, click at the sandbags (eight men):
 Not known: what the query makes of bushes and tree crowns; the cost of a query (a plan asks for up
 to a few dozen spots, three rays each, once per order); why no spot scored 3 in the house run. Not
 done: height as such (a spot that sees further is not preferred over one that just sees), the view
-from cover places, upper floors. Not tried on hilly ground: the sandbox is nearly flat.
+from cover places, upper floors.
+
+Ridge (`defend_threat.py ... hill`, centre (-100 3500) on the north edge of a flat-topped ridge of
+the bootcamp map, enemy side south; the ground falls 3 to 4 m within 40 m south and 1.3 m within
+14 m north). Twelve men, order dragged to face south, ring 15.9 m: 43 spots looked at. Every spot
+7 m or more behind the centre scored 0 or 1, the spots forward of it 3, except a band of 0 behind
+the stock sandbags and trench west of the centre. That is what the height grid predicts. First run:
+six of the nine men in the open on blind spots, because once not every man could have a seeing spot
+the plan ignored the view. After the change above: four blind, five seeing (the ring holds no more
+seeing spots at this spacing). Six foxholes dug.
+
+The test camera: the sandbox starts looking at about (0 0) and synthetic input does not scroll it
+(minimap click, squad icon, arrow keys, screen edge all tried). `cam2` in defend_threat.py runs a
+stock-style scenario cut 3 s in, after which HUD and control are back; a cut in the first frame
+leaves the HUD hidden.
 
 ## History and findings (older sections, kept for the addresses and measurements)
 

@@ -260,19 +260,9 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
     // One spacing for the whole plan, the widest at which all the men fit: rows behind the cover line
     // first (the first a full spacing behind it), then the free spots of a fine even spread that are in
     // nobody's line of fire. Only a ring too small for that brings the men closer together. Spots a man
-    // can see from come first, at the full spacing and at three quarters of it; then any spot.
-    struct Pass {
-        float tight;
-        bool seeing;
-    };
-    for (const auto [tight, seeing] : {Pass{1.f, true}, Pass{.75f, true}, Pass{1.f, false}, Pass{.75f, false},
-                                       Pass{.5f, false}, Pass{close_rows, false}}) {
-        if (made == n) break;
-        if (!covers && !seeing) { // no cover and too few spots that see: the even spread as it is
-            for (unsigned i = 0; i < n; ++i) out[i] = {area_spot(centre, radius, i, n), false};
-            return;
-        }
-        made = covers;
+    // can see from come first: every man on one at the full spacing or at three quarters of it; failing
+    // that, as many as there are, and the rest of the men wherever there is room.
+    const auto fill = [&](float tight, bool seeing) {
         const float apart = open_gap * tight;
         const unsigned per_row = std::max(1u, static_cast<unsigned>(2 * radius / (abreast * tight * metre)));
         for (unsigned row = 0; rows && made < n; ++row) {
@@ -296,6 +286,22 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
                     (!seeing || sees(at)))
                     out[made++] = {at, false};
             }
+    };
+    struct Pass {
+        float tight;
+        bool all_see;
+    };
+    for (const auto [tight, all_see] : {Pass{1.f, true}, Pass{.75f, true}, Pass{1.f, false}, Pass{.75f, false},
+                                        Pass{.5f, false}, Pass{close_rows, false}}) {
+        if (made == n) break;
+        made = covers;
+        fill(tight, true);
+        if (all_see) continue;
+        if (!covers && !made) { // no cover and no spot that sees: the even spread as it is
+            for (unsigned i = 0; i < n; ++i) out[i] = {area_spot(centre, radius, i, n), false};
+            return;
+        }
+        fill(tight, false);
     }
     // Still men left: the spots of the even spread, those not in front of a man in cover first, closer
     // and closer together.
