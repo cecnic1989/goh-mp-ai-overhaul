@@ -162,25 +162,25 @@ int main() {
             const p::Vec3 centre{0, 0, 3.f}, north{0, 1.f, 0}; // the threat is to the north (+y)
             // a sandbag row along y = 40: its south face shields, its north face does not
             std::vector<p::Place> places;
-            for (int x = -80; x <= 80; x += 20) {
+            for (int x = -200; x <= 200; x += 20) {
                 places.push_back({{static_cast<float>(x), 30.f, 0}, 5, true});
                 places.push_back({{static_cast<float>(x), 50.f, 0}, 5, false});
             }
             places.push_back({{500.f, 30.f, 0}, 5, true}); // shielded, but outside the area
-            std::array<p::Planned, 12> out{};
-            p::plan(centre, 120.f, north, places.data(), static_cast<unsigned>(places.size()), 12, 20.f, out.data());
+            std::array<p::Planned, 8> out{};
+            p::plan(centre, 120.f, north, places.data(), static_cast<unsigned>(places.size()), 8, 20.f, out.data());
             unsigned in_cover = 0;
-            for (unsigned i = 0; i < 12; ++i) {
+            for (unsigned i = 0; i < 8; ++i) {
                 in_cover += out[i].cover;
                 assert(out[i].at.z == centre.z);
                 if (out[i].cover)
-                    assert(out[i].at.y == 30.f && std::fabs(out[i].at.x) <= 80.f); // the shielded face, in the area
+                    assert(out[i].at.y == 30.f && std::fabs(out[i].at.x) <= 100.f); // the shielded face, in the area
                 else
-                    assert(out[i].at.y <= 30.f - p::behind * p::close_rows * 20.f + .01f); // in the open: behind the cover line
-                for (unsigned j = i + 1; j < 12; ++j) // nobody on top of another
+                    assert(out[i].at.y <= 30.f - p::open_gap * p::close_rows * 20.f + .01f); // in the open: behind the cover line
+                for (unsigned j = i + 1; j < 8; ++j) // nobody on top of another
                     assert(std::hypot(out[i].at.x - out[j].at.x, out[i].at.y - out[j].at.y) >= 2.f * 20.f - .01f);
             }
-            assert(in_cover == 5); // places 20 units apart, men 40 apart: every second place
+            assert(in_cover == 3); // places 1 m apart, men in cover 5 m: every fifth place
             { // cover found further out (a click looks wider): taken, but the men in the open stay in the ring
                 const p::Place far_bag{{0, 400.f, 0}, 5, true};
                 std::array<p::Planned, 6> six{};
@@ -188,19 +188,31 @@ int main() {
                 assert(six[0].cover && six[0].at.y == 400.f);
                 for (unsigned i = 1; i < 6; ++i) assert(!six[i].cover && std::hypot(six[i].at.x, six[i].at.y) <= 120.01f);
             }
-            { // room enough (a 30 m ring): the men in the open lie open_gap from one another, 2.5 m from cover
+            { // room enough (a 30 m ring): a man in the open lies open_gap from every other man, in cover or not
                 std::array<p::Planned, 12> wide{};
                 p::plan(centre, 600.f, north, places.data(), static_cast<unsigned>(places.size()), 12, 20.f, wide.data());
                 for (unsigned i = 0; i < 12; ++i)
                     for (unsigned j = i + 1; j < 12; ++j) {
                         const float apart = std::hypot(wide[i].at.x - wide[j].at.x, wide[i].at.y - wide[j].at.y);
-                        if (!wide[i].cover && !wide[j].cover) assert(apart >= p::open_gap * 20.f - .01f);
-                        if (wide[i].cover != wide[j].cover) assert(apart >= p::cover_gap * 20.f - .01f);
+                        if (!wide[i].cover || !wide[j].cover) assert(apart >= p::open_gap * 20.f - .01f);
                     }
+            }
+            { // the ring a click gives eight men, a wall for two in it: the six in the open keep open_gap
+                const p::Place wall[]{{{0, 0, 0}, 5, true}, {{100.f, 0, 0}, 5, true}};
+                std::array<p::Planned, 8> eight{};
+                const float ring = p::area_radius(8, 20.f);
+                p::plan(centre, ring, north, wall, 2, 8, 20.f, eight.data());
+                for (unsigned i = 0; i < 8; ++i) {
+                    assert(eight[i].cover == (i < 2) && std::hypot(eight[i].at.x, eight[i].at.y) <= ring + .01f);
+                    for (unsigned j = i + 1; j < 8; ++j)
+                        if (!eight[j].cover)
+                            assert(std::hypot(eight[i].at.x - eight[j].at.x, eight[i].at.y - eight[j].at.y) >=
+                                   p::open_gap * .75f * 20.f - .01f);
+                }
             }
             // one or two men: the cover nearest the centre
             p::plan(centre, 120.f, north, places.data(), static_cast<unsigned>(places.size()), 2, 20.f, out.data());
-            assert(out[0].cover && out[1].cover && out[0].at.x == 0.f && std::fabs(out[1].at.x) == 40.f);
+            assert(out[0].cover && out[1].cover && out[0].at.x == 0.f && std::fabs(out[1].at.x) == 100.f);
             // no usable cover: staggered spots filling the area
             for (auto& place : places) place.usable = false;
             p::plan(centre, 120.f, north, places.data(), static_cast<unsigned>(places.size()), 6, 20.f, out.data());

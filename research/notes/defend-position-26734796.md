@@ -288,6 +288,30 @@ Nothing below was run in game. Helper: `local-work/re/rt.py` (RTTI name to vtabl
 - A click with no enemy known faces away from where the men came from: in a test, move the men so
   that they arrive from the friendly side, or drag the order.
 
+### Spacing around cover (2026-12-07, owner: "they should be spread more")
+
+Before: a man in the open kept 10 m from other men in the open but only 2.5 m from a man in cover,
+rows behind the cover line were squeezed to 3 m before the even spread was tried, and men in cover
+stood 2 m apart. Seen in the sandbox: a click at the sandbags put seven men behind the walls 2.2 m
+apart.
+
+Now (`policy::plan`):
+- Cover places are taken at least `cover_gap` (5 m) apart.
+- A man in the open keeps the plan's spacing from every man, in cover or not.
+- One spacing for the whole plan, the widest of 10, 7.5, 5 and 3 m at which all fit: rows behind the
+  cover line (the first a full spacing behind it), then free spots of a fine even spread (six per
+  man), those behind the line before those in front, none in a covered man's line of fire.
+
+Sandbox, click at the sandbags, eight men, 17 m ring: four in cover 5.2 m apart, four in the open
+10.2 to 11.1 m from their nearest man, three of them dug in. One of the four lies 10 m in front of
+the wall: behind it the ring has room for three at 10 m.
+
+A dragged ring is still kept as drawn: 90 px gave a 5.3 m ring and the eight men 3 m apart in it.
+Not changed.
+
+Not looked at by the plan: what a spot can see. Cover is judged by which side it shields; no spot is
+checked for line of sight to the approach, height or dead ground.
+
 ## History and findings (older sections, kept for the addresses and measurements)
 
 ## Input: the marker entity (as first built, two buttons)

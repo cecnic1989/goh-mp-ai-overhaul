@@ -175,7 +175,7 @@ inline Vec3 outward(Vec3 centre, Vec3 at, float distance, Vec3 otherwise) {
 }
 // The squad's plan of positions. Cover comes first: `places` are the cover places the game offers in
 // the area, `usable` when the place shields a man from the threat (and is no mere hiding place out of
-// doors). The usable places nearest the centre are taken, at least `gap` apart. Men left over lie in
+// doors). The usable places nearest the centre are taken, at least `cover_gap` apart. Men left over lie in
 // the open behind the foremost cover, in staggered rows, and never in front of a man in cover. With
 // no usable cover at all, the men fill the area in staggered spots. `facing`: unit vector to the threat.
 struct Place {
@@ -188,10 +188,12 @@ struct Planned {
     bool cover;
 };
 inline constexpr float gap = 2.f, lane = 2.f; // metres
-// Men in the open: 10 m from one another (one shell, one man; each may dig a foxhole there), 2.5 m
-// from a man in cover. Rows are staggered, so 9 m between rows keeps the 10 m.
-inline constexpr float open_gap = 10.f, cover_gap = 2.5f, behind = 9.f, abreast = 10.f;
-inline constexpr float close_rows = .3f; // the closest rows, as a share of that: 3 m
+// Men in the open: 10 m from every other man, in cover or not (one shell, one man; each may dig a
+// foxhole there). Rows are staggered, so 9 m between rows keeps the 10 m. Men in cover: 5 m from one
+// another, so a wall holds a man every few places, not the whole squad shoulder to shoulder.
+inline constexpr float open_gap = 10.f, cover_gap = 5.f, behind = 9.f, abreast = 10.f;
+inline constexpr float close_rows = .3f; // the closest spacing, as a share of that: 3 m
+inline constexpr unsigned fine = 6; // spots of the even spread tried for a man in the open, per man
 inline constexpr float reach_most = 20.f; // how far from the centre the plan may look for cover, in metres
 // `cover_within`: cover may be taken this far from the centre (a click lets the plan look further out
 // for it); the men in the open always lie inside `radius`.
@@ -200,14 +202,13 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
     cover_within = std::max(radius, cover_within);
     const auto clear = [&](Vec3 at, unsigned made) {
         for (unsigned i = 0; i < made; ++i)
-            if (std::hypot(out[i].at.x - at.x, out[i].at.y - at.y) < gap * metre) return false;
+            if (std::hypot(out[i].at.x - at.x, out[i].at.y - at.y) < cover_gap * metre) return false;
         return true;
     };
-    // For a spot in the open: `apart` from the other men in the open, cover_gap (or `apart`, if less) from cover.
+    // For a spot in the open: `apart` from every man placed so far.
     const auto roomy = [&](Vec3 at, unsigned made, float apart) {
         for (unsigned i = 0; i < made; ++i)
-            if (std::hypot(out[i].at.x - at.x, out[i].at.y - at.y) < (out[i].cover ? std::min(apart, cover_gap) : apart) * metre)
-                return false;
+            if (std::hypot(out[i].at.x - at.x, out[i].at.y - at.y) < apart * metre) return false;
         return true;
     };
     const Vec3 across{-facing.y, facing.x, 0};
@@ -244,13 +245,16 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
     // All-round there is no "behind"; nor with all the cover outside the area: an even spread then.
     const bool front = facing.x != 0.f || facing.y != 0.f;
     const bool rows = front && lined;
-    // Rows at the full spacing if all the men fit so; in a smaller ring, closer rows.
+    // One spacing for the whole plan, the widest at which all the men fit: rows behind the cover line
+    // first (the first a full spacing behind it), then the free spots of a fine even spread that are in
+    // nobody's line of fire. Only a ring too small for that brings the men closer together.
     for (const float tight : {1.f, .75f, .5f, close_rows}) {
         if (made == n) break;
         made = covers;
+        const float apart = open_gap * tight;
         const unsigned per_row = std::max(1u, static_cast<unsigned>(2 * radius / (abreast * tight * metre)));
         for (unsigned row = 0; rows && made < n; ++row) {
-            const float back = line - behind * tight * metre * static_cast<float>(row + 1);
+            const float back = line - (open_gap + behind * static_cast<float>(row)) * tight * metre;
             if (back < -radius) break;
             for (unsigned k = 0; k < per_row && made < n; ++k) {
                 const float side =
@@ -258,14 +262,20 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
                     tight * metre;
                 const Vec3 at{centre.x + facing.x * back + across.x * side,
                               centre.y + facing.y * back + across.y * side, centre.z};
-                if (std::hypot(back, side) <= radius && roomy(at, made, open_gap * tight) && !masks(at))
+                if (std::hypot(back, side) <= radius && roomy(at, made, apart) && !masks(at))
                     out[made++] = {at, false};
             }
         }
+        for (const bool ahead : {false, true}) // behind the cover line before in front of it
+            for (unsigned i = 0; i < fine * n && made < n; ++i) {
+                const Vec3 at = area_spot(centre, radius, i, fine * n);
+                if ((ahead || !rows || forward(at) <= line) && (!front || !masks(at)) && roomy(at, made, apart))
+                    out[made++] = {at, false};
+            }
     }
-    // No room left behind the line: the free spots of the even spread, those not in front of a man in
-    // cover first, and in a ring too small for the usual gap, closer together.
-    for (const float apart : {open_gap, open_gap * .75f, open_gap / 2, cover_gap, gap, gap / 2, .1f})
+    // Still men left: the spots of the even spread, those not in front of a man in cover first, closer
+    // and closer together.
+    for (const float apart : {open_gap, open_gap * .75f, open_gap / 2, gap, gap / 2, .1f})
         for (const bool anywhere : {false, true})
             for (unsigned i = 0; i < n && made < n; ++i) {
                 const Vec3 at = area_spot(centre, radius, i, n);
