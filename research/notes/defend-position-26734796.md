@@ -277,6 +277,17 @@ Nothing below was run in game. Helper: `local-work/re/rt.py` (RTTI name to vtabl
   50 and 30 % (`close_rows`, 3 m). A dragged ring is still kept as drawn (`packed` 11 m2 a man). In
   game: five men on open ground 9.5 to 10.4 m apart, three with shovels dug in.
 
+- Infantry assault (2026-12-07; `local-work/defend_threat.py` threat `assault`: ten Soviet infantry
+  with a machine gun from 110 m, walking on to the middle of the position; Soviet `mid` breeds have
+  no `sl`, a wrong breed name ends the game at mission load). Two runs, eight defenders each, one
+  at the sandbags (two in cover, three dug in beside them), one on open ground (five dug in, 10 m
+  apart, facing the wrong way because the click had no enemy to face): firing from about 55 m for
+  two minutes, the enemy threw smoke, all eight defenders alive at the end in both, no post dropped
+  or released, nobody left his place. Enemy losses not counted (off camera). No run without the
+  defence to compare with, so no verdict on how much the defence itself is worth.
+- A click with no enemy known faces away from where the men came from: in a test, move the men so
+  that they arrive from the friendly side, or drag the order.
+
 ## History and findings (older sections, kept for the addresses and measurements)
 
 ## Input: the marker entity (as first built, two buttons)
