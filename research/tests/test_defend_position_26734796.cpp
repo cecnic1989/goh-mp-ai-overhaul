@@ -181,7 +181,14 @@ int main() {
                     assert(std::hypot(out[i].at.x - out[j].at.x, out[i].at.y - out[j].at.y) >= 2.f * 20.f - .01f);
             }
             assert(in_cover == 5); // places 20 units apart, men 40 apart: every second place
-            { // room enough (a 12 m ring): the men in the open lie 5 m from one another, 3 m from cover
+            { // cover found further out (a click looks wider): taken, but the men in the open stay in the ring
+                const p::Place far_bag{{0, 400.f, 0}, 5, true};
+                std::array<p::Planned, 6> six{};
+                p::plan(centre, 120.f, north, &far_bag, 1, 6, 20.f, six.data(), 600.f);
+                assert(six[0].cover && six[0].at.y == 400.f);
+                for (unsigned i = 1; i < 6; ++i) assert(!six[i].cover && std::hypot(six[i].at.x, six[i].at.y) <= 120.01f);
+            }
+            { // room enough (a 12 m ring): the men in the open lie 5 m from one another, 2.5 m from cover
                 std::array<p::Planned, 12> wide{};
                 p::plan(centre, 240.f, north, places.data(), static_cast<unsigned>(places.size()), 12, 20.f, wide.data());
                 for (unsigned i = 0; i < 12; ++i)

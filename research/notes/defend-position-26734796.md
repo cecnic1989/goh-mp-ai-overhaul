@@ -258,6 +258,20 @@ Nothing below was run in game. Helper: `local-work/re/rt.py` (RTTI name to vtabl
   without the tool is not told to build. In game at 28 m2 a man: seven men 4.6 to 5.3 m apart, the
   three with shovels dug in, nobody got up for nothing; sandbag ring PASS.
 
+- Review round (2026-12-07, a Claude agent on the foxhole and spacing commits; engine calls checked
+  against the disassembly, nothing serious). Fixed: a builder on one of the mod's errands, or busy
+  past 120 s, goes back to the `holding` rules instead of being released; the tent flag is set only
+  when a tent is started and belongs to that defence's centre (`tent_for`); the tent keeps clear of
+  the builder's own place too; the log says "work done, taking the cover at his place" (it does not
+  know a foxhole came of it).
+- A click looks for cover beyond the ring (1.5 and 2 times, at most 20 m: `reach_most`, was 3 times
+  and 30 m, too wide now that the ring itself is bigger). Men in the open stay inside the ring
+  whatever cover is taken further out (`plan`'s `cover_within`); before, one far cover place spread
+  everybody over the wider circle (seen in game: 8 men over 25 m).
+- In game: shells starting while two men dug: they finished, took their cover and hit the deck, the
+  others hit the deck at once, no crash. Tent (switched on for the test): up in 40 s, the medic back
+  at his cover. Not rerun after the 20 m cap.
+
 ## History and findings (older sections, kept for the addresses and measurements)
 
 ## Input: the marker entity (as first built, two buttons)

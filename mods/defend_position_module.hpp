@@ -192,9 +192,12 @@ inline constexpr float gap = 2.f, lane = 2.f; // metres
 // game spaces 5 m), 2.5 m from a man in cover. Rows are staggered, so 4.5 m between rows keeps the 5 m.
 inline constexpr float open_gap = 5.f, cover_gap = 2.5f, behind = 4.5f, abreast = 5.f;
 inline constexpr float close_rows = .6f; // the closest rows, as a share of that: 3 m
-inline constexpr float reach_most = 30.f; // how far from the centre the plan may look for cover, in metres
+inline constexpr float reach_most = 20.f; // how far from the centre the plan may look for cover, in metres
+// `cover_within`: cover may be taken this far from the centre (a click lets the plan look further out
+// for it); the men in the open always lie inside `radius`.
 inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, unsigned count, unsigned n,
-                 float metre, Planned* out) {
+                 float metre, Planned* out, float cover_within = 0.f) {
+    cover_within = std::max(radius, cover_within);
     const auto clear = [&](Vec3 at, unsigned made) {
         for (unsigned i = 0; i < made; ++i)
             if (std::hypot(out[i].at.x - at.x, out[i].at.y - at.y) < gap * metre) return false;
@@ -211,17 +214,18 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
     const auto forward = [&](Vec3 at) { return (at.x - centre.x) * facing.x + (at.y - centre.y) * facing.y; };
     const auto sideways = [&](Vec3 at) { return (at.x - centre.x) * across.x + (at.y - centre.y) * across.y; };
     unsigned made = 0;
-    float line = 0; // the foremost cover in use
+    float line = 0; // the foremost cover in use inside the area
+    bool lined = false;
     while (made < n) {
         const Place* best = nullptr;
         float best_d = 0;
         for (unsigned i = 0; i < count; ++i) {
             const float d = std::hypot(places[i].at.x - centre.x, places[i].at.y - centre.y);
-            if (!places[i].usable || d > radius || (best && d >= best_d) || !clear(places[i].at, made)) continue;
+            if (!places[i].usable || d > cover_within || (best && d >= best_d) || !clear(places[i].at, made)) continue;
             best = &places[i], best_d = d;
         }
         if (!best) break;
-        line = made ? std::max(line, forward(best->at)) : forward(best->at);
+        if (best_d <= radius) line = lined ? std::max(line, forward(best->at)) : forward(best->at), lined = true;
         out[made++] = {{best->at.x, best->at.y, centre.z}, true};
     }
     if (!made) {
@@ -237,13 +241,15 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
                 return true;
         return false;
     };
-    const bool front = facing.x != 0.f || facing.y != 0.f; // all-round, there is no "behind"
+    // All-round there is no "behind"; nor with all the cover outside the area: an even spread then.
+    const bool front = facing.x != 0.f || facing.y != 0.f;
+    const bool rows = front && lined;
     // Rows at the full spacing if all the men fit so; in a smaller ring, closer rows.
     for (const float tight : {1.f, (1.f + close_rows) / 2, close_rows}) {
         if (made == n) break;
         made = covers;
         const unsigned per_row = std::max(1u, static_cast<unsigned>(2 * radius / (abreast * tight * metre)));
-        for (unsigned row = 0; front && made < n; ++row) {
+        for (unsigned row = 0; rows && made < n; ++row) {
             const float back = line - behind * tight * metre * static_cast<float>(row + 1);
             if (back < -radius) break;
             for (unsigned k = 0; k < per_row && made < n; ++k) {
@@ -426,7 +432,8 @@ inline std::array<Address, 128> ordered_since{};
 inline unsigned ordered_count{};
 inline Moment marker_looked{};
 inline bool marker_waiting{};
-inline bool tent_tried{}; // this defence has had its try at a medic tent
+inline bool tent_made{};  // a medic tent has been started,
+inline s::Vec3 tent_for{}; // for the defence with this centre: it gets no second one
 inline bool ordered(Address actor) {
     return std::find(ordered_since.begin(), ordered_since.begin() + ordered_count, actor) !=
            ordered_since.begin() + ordered_count;
@@ -648,13 +655,13 @@ inline void assign(const s::World& w, Address e) {
         }
     unsigned found = 0, covered = 0;
     float reach = radius;
-    for (const float wider : {1.f, 1.5f, 2.f, 3.f}) {
+    for (const float wider : {1.f, 1.5f, 2.f}) {
         const float out = std::min(radius * wider, std::max(radius, policy::reach_most * metre));
         const unsigned seen = survey && s::live_runtime(w)
                                   ? survey(w, scout, origin, threat, !has_facing, out / metre, places.data(),
                                            static_cast<unsigned>(places.size()))
                                   : 0;
-        policy::plan(origin, out, facing, places.data(), seen, n, metre, wider_plan.data());
+        policy::plan(origin, radius, facing, places.data(), seen, n, metre, wider_plan.data(), out);
         unsigned in_cover = 0;
         for (unsigned i = 0; i < n; ++i) in_cover += wider_plan[i].cover;
         if (wider == 1.f || in_cover > covered) planned = wider_plan, reach = out, found = seen, covered = in_cover;
@@ -761,7 +768,7 @@ inline void reset() {
     detail::next_loss = 0;
     detail::last_sweep = detail::last_listen = 0;
     detail::ordered_count = 0;
-    detail::tent_tried = false;
+    detail::tent_made = false;
     detail::marker_waiting = false;
     detail::marker_looked = {};
     stat_markers_seen = 0;
@@ -892,7 +899,6 @@ inline void tick(const s::World& w, Address actor) {
             log::write(log::Level::summary, "Defend position: ignored, it works in single-player only");
             return;
         }
-        d::tent_tried = false;
         d::assign(w, e);
     });
     if (!d::post_count) return;
@@ -1153,8 +1159,8 @@ inline void tick(const s::World& w, Address actor) {
                     return true;
                 };
                 // The tent: behind the middle of the position, clear of every man's place.
-                if (raise_tent && !d::tent_tried && role_of && role_of(actor) == policy::Role::medic) {
-                    d::tent_tried = true;
+                if (raise_tent && !(d::tent_made && d::near_xy(d::tent_for, p->centre, L)) && role_of &&
+                    role_of(actor) == policy::Role::medic) {
                     // Rows behind the centre, the middle of each first.
                     const s::Vec3 back = policy::outward(p->threat, p->centre, 1.f, p->centre);
                     const float bx = back.x - p->centre.x, by = back.y - p->centre.y;
@@ -1166,10 +1172,14 @@ inline void tick(const s::World& w, Address actor) {
                                             p->centre.z};
                         bool clear = true;
                         for (unsigned k = 0; k < d::post_count; ++k)
-                            clear = clear && (&d::posts[k] == p || !d::near_xy(d::posts[k].goal, where, build::tent_clear * L));
+                            clear = clear && !d::near_xy(d::posts[k].goal, where, build::tent_clear * L);
                         begun = clear && begin("medic_rally", where, "putting up the medic tent");
                     }
-                    if (begun) break;
+                    if (begun) {
+                        d::tent_made = true;
+                        d::tent_for = p->centre;
+                        break;
+                    }
                     note("no medic tent: no tent kit, or no room behind the middle");
                 }
                 if (dig_foxholes && !p->in_cover && begin("foxhole", p->goal, "digging in")) break;
@@ -1246,11 +1256,16 @@ inline void tick(const s::World& w, Address actor) {
         if (w.now - p->since < w.duration(2.f)) break;
         // While he works the game holds him (not ours to order) even where his order slot reads free.
         const bool busy = !s::free_slot(actor) || !ours();
-        if (busy && w.now - p->since < w.duration(build::build_most)) break;
-        if (busy) {
-            release("released: still busy after building");
+        // On one of the mod's own errands (a medic gone to the wounded), or busy for longer than any
+        // building takes: a member like any other again, under the rules for a man away from his place.
+        if ((on_errand && on_errand(actor)) || (busy && w.now - p->since > w.duration(build::build_most))) {
+            note("building over, busy elsewhere");
+            p->state = Post::State::holding;
+            p->since = w.now;
+            p->idle = 0;
             break;
         }
+        if (busy) break;
         // Done, or it came to nothing: his place again, and the cover that may now be there.
         s::Vec3 found{};
         if (!p->in_cover && d::near_xy(at, p->spot, 3.f * L) && (p->cover_job = d::find_cover(w, actor, p, 2.5f, found))) {
@@ -1258,7 +1273,7 @@ inline void tick(const s::World& w, Address actor) {
             s::attach(actor, p->cover_job);
             p->goal = found;
             p->in_cover = true;
-            walking("dug in, taking the foxhole");
+            walking("work done, taking the cover at his place");
         } else {
             again("work done, back to his place");
             p->returns = 0;
