@@ -1,9 +1,9 @@
-{game_entity	;// [GOH-AI] marker placed by the "defend_around" action. No gameplay effect of its own.
+{game_entity	;// [GOH-AI] marker placed by the "defend_position" action. No gameplay effect of its own.
 	{Extension "defend_zone.mdl"}
 	{props "defend_zone"}
 
-	{DecalView selection_circle	;// ring of about 5 m radius at scale 1, the size a plain click leaves
-		{Sprite "defend_ring.ebm"
+	{DecalView selection_circle	;// the game's own selection ring, about 5 m radius at scale 1 (a plain click)
+		{Sprite "selection_circle.ebm"
 			{PreScaleX 0.375}
 			{PreScaleY 0.375}
 		}
@@ -11,11 +11,14 @@
 		{Layer grounddynamic}
 	}
 
-	; A 364 x 364 square, as in the vanilla medic_zone_vis preview. Its size sets how large the game draws
-	; the marker while the drag is held, and the DLL reads the drag's length from its bounding box.
+	; While the player drags, the game scales the preview from this volume, and the placed marker from
+	; the action's ScaleFromSize: two rules. Measured in game (sides 91, 200, 300): the preview is
+	; 200 / side times the size of the placed ring. With 200 they are the same ring, its edge under the
+	; cursor. (The vanilla medic zone has 364 and grows on release.) The DLL reads the drag from this
+	; volume too: defend_position_module.hpp box_side.
 	{Volume "placement_size"
 		{Bone "pointer"}
-		{Box 4 364 364}
+		{Box 4 200 200}
 		{Position 5 0 0}
 		{Material "misc"}
 		{Density 0}

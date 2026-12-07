@@ -2,7 +2,7 @@
 //   - Shared AI Support order guards (4 hooks)
 //   - Auto-Smoke + Auto-Medic (15 hooks)
 //   - Auto-Resupply (0 extra hooks)
-//   - Tactical Infantry Movement & Cover (15 hooks)
+//   - Tactical Infantry Movement & Cover (17 hooks, four of them also serve Defend position)
 //   - Weapon swap (1 hook) and squad logistics (post-quant)
 //   - Crush scanner and root hazard arbitration (3 hooks)
 //   - Engine fixes (8 hooks) and lull reloading
@@ -58,7 +58,7 @@ bool stage_hooks(runtime::Address base, const char* sha, HookCreateFn create, Ho
     if (!g_TacticalOk) {
         log::write(log::Level::error, "ERROR: tactical_infantry::prepare_hooks failed");
     } else {
-        log::write(log::Level::summary, "Tactical Infantry 15 hooks staged cleanly");
+        log::write(log::Level::summary, "Tactical Infantry 17 hooks staged cleanly");
     }
 
     const bool fixes_ok = engine_fixes::prepare_hooks(base, sha, create, remove);
@@ -75,12 +75,71 @@ bool stage_hooks(runtime::Address base, const char* sha, HookCreateFn create, Ho
 void on_hooks_enabled(runtime::Address base) {
     tactical_objectives::reset();
     defend_position::reset();
-    defend_position::is_medic = auto_medic::is_medic_actor;
-    defend_position::cover_order = tactical_infantry::defend_cover_order;
-    defend_position::go_prone = [](runtime::Address actor) {
-        const auto chassis = runtime::read<runtime::Address>(actor, 0xde0);
-        if (const auto set = hit_the_dirt::detail::posture_setter(chassis)) set(chassis, 1, 0);
+    defend_position::role_of = [](runtime::Address a) {
+        using Role = defend_position::policy::Role;
+        using runtime::Address;
+        if (auto_medic::is_medic_actor(a)) return Role::medic;
+        bool at = false, mg = false, sniper = false, smg = false;
+        const auto look = [&](Address item) {
+            const Address def = item && runtime::read<int>(item, 0x48) > 0 ? runtime::read<Address>(item, 0x40) : 0;
+            if (!def) return;
+            classify::def_any_tag(def, [&](std::string_view tag) {
+                at |= classify::is_at_weapon_tag(tag);
+                mg |= tag == "mgun";
+                sniper |= tag == "sniper";
+                smg |= tag == "smg";
+                return false;
+            });
+        };
+        const Address box = ai_support::box(a);
+        if (const auto items = ai_support::span(box, 0x10); items.valid(8, 1024))
+            for (auto i = items.first; i != items.end; i += 8)
+                if (const auto item = runtime::read<Address>(i); item && runtime::read<Address>(item, 0x30) == box)
+                    look(item);
+        look(target_prio::detail::hand_item(a));
+        return at ? Role::at : mg ? Role::mg : sniper ? Role::sniper : smg ? Role::smg : Role::rifle;
     };
+    defend_position::cover_order = tactical_infantry::defend_cover_order;
+    defend_position::survey = [](const ai_support::World& w, runtime::Address actor, ai_support::Vec3 centre,
+                                 ai_support::Vec3 threat, float radius, defend_position::policy::Place* out,
+                                 unsigned max) {
+        unsigned n = 0;
+        tactical_infantry::defend_places(
+            w, actor, centre, radius, [&](const auto& d, auto at, bool hiding_outdoors) {
+                // Only what the plan can use is kept: in a town the unusable places would fill the list.
+                if (n == max || hiding_outdoors || !tactical_infantry::defend_screened(d, threat)) return;
+                out[n++] = {{at.x, at.y, centre.z}, runtime::read<int>(d.ptr(), 0), true};
+            });
+        return n;
+    };
+    defend_position::next_shell = hit_the_dirt::detail::next_shell;
+    // The module's tick does not run on a client or with the toggle off: no post is answered for then.
+    tactical_infantry::detail::keeps_place = [](runtime::Address actor) {
+        return defend_position::detail::post_count && config::active().modules.defend_position &&
+               ai_support::host() && defend_position::keeps_place(actor);
+    };
+    tactical_infantry::detail::on_command = defend_position::on_command;
+    defend_position::armour_seen = tactical_infantry::defend_armour_seen;
+    defend_position::fights_armour = close_grenade::holds_ranged_at;
+    // 0 standing, 1 prone. Left alone when the chassis is not his own, or he is in that posture, on
+    // his way to it or between postures (3) already: the same care hit_the_dirt takes with this setter.
+    static constexpr auto posture = [](runtime::Address actor, int to) {
+        const auto chassis = runtime::read<runtime::Address>(actor, 0xde0);
+        if (!chassis || runtime::read<runtime::Address>(chassis, 0x10) != actor) return;
+        const int now = runtime::read<int>(chassis, 0x2c), next = runtime::read<int>(chassis, 0x30);
+        if (now == to || next == to || now == 3 || next == 3) return;
+        if (const auto set = hit_the_dirt::detail::posture_setter(chassis)) set(chassis, to, 0);
+    };
+    // Only that the sighting is still in his own list. Not tactical_infantry's `target`: that one also
+    // asks for an un-ignored enemy in view, and the command that places the marker has just made the
+    // men ignore the enemies they were busy with; a man lying down often does not see his either.
+    defend_position::engaged = [](runtime::Address actor, runtime::Address brain) -> runtime::Address {
+        namespace pr = target_prio::detail;
+        const auto sub = runtime::read<runtime::Address>(brain, 0x3b8);
+        return pr::contains(pr::subjects(actor), sub) ? sub : 0;
+    };
+    defend_position::stand_up = [](runtime::Address actor) { posture(actor, 0); };
+    defend_position::go_prone = [](runtime::Address actor) { posture(actor, 1); };
     const runtime::Address master_ptr = runtime::read<runtime::Address>(base, runtime::table().glob.master_client);
     const runtime::Byte local_pl = runtime::read<runtime::Byte>(base, runtime::table().glob.local_player);
     const auto route = auto_smoke::vehicle::vehicle_control_route(base, master_ptr, local_pl);
@@ -233,6 +292,7 @@ Stats snapshot_stats() noexcept {
 }
 
 void after_hooks_removed() {
+    defend_position::reset(); // its orders are watched by ai_support, which is torn down below
     scavenge::after_hooks_removed();
     recrew_weapons::after_hooks_removed();
     crush_avoidance::after_hooks_removed();

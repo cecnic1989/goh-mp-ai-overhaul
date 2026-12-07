@@ -1,12 +1,99 @@
 # Defend position (build 26734796)
 
 Player-only command, single-player. Needs the optional companion file mod built by
-`filemod/build_filemod.ps1` (it adds the two buttons and the marker entities; the DLL alone does nothing
+`filemod/build_filemod.ps1` (it adds the button and the marker entity; the DLL alone does nothing
 here). Module `mods/defend_position_module.hpp`, toggle `defend_position`, stats `defend_posts`,
 `defend_moves`. Offline fixture `research/tests/test_defend_position_26734796.cpp`; file-mod checks in
 `research/tests/test_filemod.py`.
 
-## Input: the marker entity
+## Current design (2026-12-07). Sections further down that disagree are history.
+One button, "Defend position" (special panel slot 2,2, entity `defend_zone`): hold this area.
+
+### The gesture and the ring
+- Press at the centre and drag: the ring grows with its edge under the cursor and stays that size. The
+  drag direction is where the enemy is expected. A plain click places the 5 m ring; size and direction
+  are then worked out by the DLL (area by headcount, 14 m2 a man; direction = the enemy the men are
+  engaging, else away from where they came from).
+- Two rules size the ring, and they must be made to agree. The PLACED marker gets scale = drag in metres
+  / `ScaleFromSize` (5; the ring decal is 5 m at scale 1; a short drag gives a scale below 1). The
+  PREVIEW drawn during the drag is scaled by the game from the marker's placement Volume instead.
+  Measured with box sides 91, 200 and 300: preview size = 200 / side x placed size. So `{Box 4 200 200}`
+  makes them the same ring. The vanilla medic zone has 364 and grows on release ("it expands twice").
+- The DLL reads the scale from the world bounding box of that Volume (`entity+0x5A8`, min `+0x08`, max
+  `+0x14`): scale = (width / (|cos yaw| + |sin yaw|) - 20) / 200. Checked against click markers at both
+  ends of four drags: within 1 percent. Radius = 5 m x scale, at least 3 m.
+- Yaw = atan2(m[1], m[0]) of the 3x3 at `entity+0x50`; `Rotation -90` makes the marker's +X point
+  along the drag. A click reads yaw -90 and scale 1.
+
+### The squad plan (once per order, `detail::assign`, pure part `policy::plan`)
+- One threat direction for everyone. Cover places inside the ring are surveyed once
+  (`tactical_infantry::defend_places`); only places that shield from the threat are usable, a hiding
+  place (kinds 6, 7) only indoors. Usable places are taken nearest the centre first, 2 m apart.
+- Men left over lie prone in staggered rows 2.5 m behind the rearmost taken cover, 3 m abreast; with no
+  cover at all they fill the ring on a spiral. Nobody is planned on the enemy's side of the cover.
+- Roles from weapon tags (`role_of` in `tu_infantry.cpp`): medic, sniper, machine gun, anti-tank,
+  submachine gun, rifle. Specialists choose first (`policy::suits`): machine gun on the axis, anti-tank
+  on a flank, submachine gun forward, sniper and medic back.
+- For a click the search widens (1.5x, 2x, 3x, at most 30 m) while men are left without cover. A
+  dragged ring is kept as drawn.
+
+### Keeping the place: the squad's follow logic
+The game walks a squad member back to his leader in three ways. All three are answered for a man who
+holds a post (`defend_position::keeps_place`), through hooks in `tactical_infantry_module.hpp`:
+- Idle regroup, `0x9B0B60`: a member (`0x91B310`: `brain+0x100` group has a leader at `group+0xA8` other
+  than him) idle more than 15 m (20 x 15 world units) from the leader gets a move to him. Hook on
+  `0x91B310`: "not a follower" for callers in `0x950000..0x9C0000` (the soldier's own states).
+- Battle follow, `0x963C30`: answered 0.
+- The follow flag, `brain+0x39C` bit 9. The squad sets it on its members (`0x94B300` after a leader
+  change, `0x94B3E0` when the squad stops, more in `0x949450`), and sixteen functions read the bit
+  directly. Hook on the setter `0x91B360`: not switched on for a posted man. On arrival the flag is
+  cleared once through the same setter (it may have been set during the walk).
+Without these, men posted in the open (and any man more than 15 m from the leader) walked off 3 to 20 s
+after arriving, Hold Position or not. Men in cover were only spared because cover was near the leader.
+
+### The player's orders come first
+- `0x91B620(brain)` is called by the game for every member of a group when a command of the player's
+  is delivered (one call site `0x8E7E4A`, a loop over `group+0x80..+0x88`, and a tail call for one man):
+  it makes him ignore the enemies he is busy with (their `+0x6C` byte) and clears `brain+0x39C` bit 13.
+  Hooked: `defend_position::on_command` marks the post, `keeps_place` is false from that instant (so
+  the follow flag works again and followers of a group move go with their leader), and the post ends
+  at his next tick. A man the defence had put prone is stood up (posture setter, 0), or he would crawl.
+- Why a hook: a follower gets no order of his own for a group move, and bit 13 is no sign (the brain
+  update `0x91C350` sets it again whenever he sees an enemy, and it is clear when he sees none).
+- `brain+0x100` is not the object of `0x94B620` (its `+0x10` and `+0x190` did not behave as a "moving"
+  bit and a destination).
+
+### Checked in the sandbox (2026-12-07, automatic check `local-work/defend_accept.py` on the log)
+- Open field, no cover, in contact: 9 of 9 and 12 of 12 men stayed within 0.4 m of their spot for 45 s.
+- Sandbags, ring dragged to 8 m, 11 men: 3 behind the bags on the shielded side, 8 prone behind the
+  cover line, nobody moved more than 2 m in 55 s.
+- Sandbags, click, 10 men: all in cover on the shielded side (bags and fence).
+- A normal move order to the posted men: all released at once, and they run (not crawl).
+- Posture codes seen at chassis `+0x2C` / `+0x30`: 0 standing, 1 prone, 2 crouching.
+
+### Not done yet
+- Reactions (shells, armour, losses) exist but are switched off (`react_shells`, `react_armour`,
+  `react_losses`); to be rebuilt as a per-soldier decision function and a squad re-plan, one at a time,
+  each tested against an infantry assault, artillery and a tank.
+- A man in cover sometimes shifts a few metres on his own (seen: one anti-tank man, 3 m after 37 s).
+- A medic or a man on a mod errand when the order is given is released and not posted again.
+- "Good view point" in the choice of places; upstairs windows.
+- Multiplayer: nothing tells whose marker it is. On a host, another player's marker would post the
+  host's own selected men. No single-player check is known yet; the feature is single-player only.
+- A command of the player's within 0.3 s after the marker is seen is taken for the command that placed
+  it and ignored; one given before the marker is seen (scan every 0.5 s) finds no post to end. The men
+  then walk to the post once they are idle.
+- A click on the spot the men stand on, with no enemy known, has no front, but cover is still judged
+  against the marker's default direction (world -Y).
+- A drawn ring is never smaller than 3 m, nor than half the radius the headcount would get on a click.
+- The shell queue in hit_the_dirt (`next_shell`) is only drained by a holding man with `react_shells`
+  on: it fills up and goes stale. To be rebuilt with the shelling reaction.
+- The two generic hooks (`0x91B360`, `0x91B620`) sit in tactical_infantry's hook set; a hook set of
+  their own would keep that module closer to upstream.
+
+## History and findings (older sections, kept for the addresses and measurements)
+
+## Input: the marker entity (as first built, two buttons)
 - The buttons install entity `defend_line` or `defend_zone`. The module finds new ones in the scene's
   entity vector by name (`entity+0xF0`). Markers already present at the first scan of a scene (after a
   load) are old orders and are only remembered.
@@ -23,7 +110,7 @@ man of the selection. The placers are the local player's live humans (`brain+0x3
 `brain+0x100` equals a flagged man's.
 
 ## Behaviour
-- Fighters get spots spread evenly along the line or around the ring (a clicked ring widens to keep 3 m
+- Fighters get spots spread (staggered, see below) along the line or around the ring (a clicked ring widens to keep 3 m
   of perimeter a man); medics stand 8 m behind the line's middle or at the ring's centre. The nearest
   free man takes each spot.
 - Each man looks for cover within 15 m of his spot (the tactical-infantry cover search, `0x8B54A0` /
@@ -33,8 +120,9 @@ man of the selection. The placers are the local player's live humans (`brain+0x3
   2026-12-06: men in front of the sandbags "defeats the purpose"); with no screened place free he lies
   down on his spot. He is sent with the
   game's own MoveToCover order (`0x8E2770`); with no cover, a plain move to the spot.
-- In position (within 3 m of his goal when the walk ends) the post ends: there is no lock on the man.
-  The mod's tactical-infantry behaviour and the game take over (owner's decision, 2026-12-06). A man who
+- In position (within 3 m of his goal when the walk ends) there is no lock on the man: the mod's
+  tactical-infantry behaviour and the game take over (owner's decision, 2026-12-06). He stays a member
+  of the standing defence (next section). A man who
   found no cover is put prone on arrival through the chassis posture setter (vtable slot `+0x170`, as
   hit-the-dirt does), so nobody is left standing.
 - On arrival he is also put on the game's Hold Position mode through its own setter, `0x91B980(brain,
@@ -57,17 +145,36 @@ man of the selection. The placers are the local player's live humans (`brain+0x3
 - Barn (single storey, no roof), line drawn across it, before Hold Position was added: nobody went
   inside; the men lined up in front of its sandbag wall. Indoor positions and upper floors: not tested.
 
+## Standing defence (owner's direction, 2026-12-06: "ai defends this position and moves and
+repositions as it encounters things including artillery tanks, loosing guys in certain positions")
+- A man in position stays a member: his place (`goal`) is remembered. He is never fetched back. A
+  member more than 6 m from his place for 20 s (player order, medic or resupply errand, anything)
+  leaves the defence. A new marker placed by him replaces his membership.
+- Twice a second members are checked. A member who died or is gone while holding leaves a LOSS at his
+  place: for 60 s nobody is sent within 4 m of it, and members holding within 4 m look once for cover
+  that is free, screened from the enemy they are fighting and clear of the loss. Moving is when a man
+  is most exposed (owner: be careful), so only one member moves at a time, a man looks again at the
+  earliest after 30 s, and one who finds nothing better stays.
+- The Hold Position call is made only for an idle man on free movement (it ends the active order, and
+  Move in Zone set by the player is kept). The setter was not checked for a multiplayer wire command:
+  treat the module as single-player only.
+- Not built yet: reactions to shelling and to armour, re-spreading a thinned line, wounded (not dead)
+  men as losses, returning after a threat has passed.
+
 ## Which places count, and staggered spots (2026-12-06)
-- Cover kinds seen (`descriptor+0x00`): 1/2/3 corners, 4 window, 5 low cover (sandbags, fences), 6/7/8
-  a place to hide behind something tall. Sandbags gave kind 5 only. At the 3-storey house: kind 6 both
+- Cover kinds seen (`descriptor+0x00`): 1/2/3 corners, 4 window, 5 low cover (sandbags, fences), 6
+  hide standing and 7 hide squatting behind something tall (no firing height), 8 lying behind a low
+  obstacle, 9/10 bushes (names and firing heights from `decision-catalog-25492057.md`, cover kinds). Sandbags gave kind 5 only. At the 3-storey house: kind 6 both
   indoors behind the wall (man at z 20) and outside against it (z -3), kind 4 at a window, kind 2 at
   corners, kind 7 at a cart.
-- A hiding place (kind 6 and up) counts only indoors. There is no indoors flag: a place is taken as
+- A hiding place (kind 6 or 7) counts only indoors. There is no indoors flag: a place is taken as
   indoors when its owner-frame position (`+0x1C`) lies more than 1.2 m inside the outline of all places
-  the same owner offered in that search. Known slack: the inner corner of an L-shaped house counts as
+  the same owner offered in that search (outlines are kept for up to 32 owners that offer a hiding
+  place). Known slack: the inner corner of an L-shaped house counts as
   indoors; a search that covers only part of a house can reject real indoor places.
-- Spots for three or more men are staggered: alternately 1.5 m forward and back of the drawn line (or
-  ring), with small shifts along it.
+- Spots for three or more men are staggered: every second one 2.5 m behind the drawn line (or inside
+  the ring), with small shifts along it. The drawn line is the front row; nobody is put on the enemy's
+  side of it. Men who cannot be ordered at placement get spots shifted a quarter gap from the others'.
 - Checked: sandbags, 7 men, all kind 5 behind the bags. House with enemy, 12 men: 6 kind 6 indoors, 1
   window, 3 corners, 2 in the inner corner of the L. Open field, 10 men in contact: two offset rows as
   intended, but 45 s later most were standing or kneeling to fire although each was set prone on
@@ -92,8 +199,7 @@ man of the selection. The placers are the local player's live humans (`brain+0x3
 - With a live enemy (south-east, 70 m), line 3 m south of the 3-storey house: 11 posts, all in
   position, nobody walked off in 90 s; four stood in the courtyard corner, the rest inside.
 - Open: in one run 3 of 11 men left within 10 s of arriving (not
-  reproduced, cause unknown); wall cover is standing cover; claims and arrival are 2D; no run with a
-  live enemy; no known way to order a man to an upper floor from the DLL.
+  reproduced, cause unknown); wall cover is standing cover; claims and arrival are 2D.
 
 ## Upstairs windows (researched 2026-12-06, not used by the module yet)
 - A house is boarded like a vehicle. The player's right-click gives `eBoard` (vtable `0x110B590`), then

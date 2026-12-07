@@ -1,9 +1,9 @@
 // Call to Arms - Gates of Hell (Steam build 26734796)
-// Unified AI Enhancement DLL coordinator (79 host-only replicating hooks across 4 TUs)
+// Unified AI Enhancement DLL coordinator (81 host-only replicating hooks across 4 TUs)
 //
 // Translation unit layout:
 //   - mods/goh_ai_mod.cpp  : PE SHA-256 + live RTTI verification, goh_ai.ini config,
-//                            leveled logging, eActor::slot23 dispatch, 79/79 inflight drain.
+//                            leveled logging, eActor::slot23 dispatch, 81/81 inflight drain.
 //   - mods/tu_combat.cpp   : Grenade Dodge, Soft-Cover LOF, Attack Detour,
 //                            Target Prioritization, Close-Range Grenades, Penetration AT.
 //   - mods/tu_infantry.cpp : AI Support, Auto-Smoke, Auto-Medic, Auto-Resupply,
@@ -403,7 +403,7 @@ DWORD WINAPI InitThread(LPVOID) {
 
 } // namespace
 
-// Clean hot-unload helper (unhooks and drains all 79/79 hooks outside loader lock before FreeLibraryAndExitThread).
+// Clean hot-unload helper (unhooks and drains all 81/81 hooks outside loader lock before FreeLibraryAndExitThread).
 extern "C" __declspec(dllexport) DWORD WINAPI ShutdownAndUnload(LPVOID) {
     if (g_InitThread && WaitForSingleObject(g_InitThread, INFINITE) != WAIT_OBJECT_0) return ERROR_BUSY;
 

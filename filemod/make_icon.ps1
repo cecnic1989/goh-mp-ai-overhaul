@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Draws one Defend command-panel icon (4 button states) in the game's own style.
+  Draws the Defend command-panel icon (4 button states) in the game's own style.
 .DESCRIPTION
   A stock panel icon is a 64x64 32-bit TGA with the button plate baked in, one file per state:
   _00 normal, _01 hover, _02 pressed, _03 disabled (alpha 150).
@@ -8,13 +8,10 @@
     1. recovers the empty button plate of each state as the per-pixel median of all stock panel icons
        (every icon has a different glyph, so the median is the plate without any glyph);
     2. measures the glyph colour of each state from a stock icon;
-    3. draws our own glyph on the plate: a shield with chevrons, standing in a ground ring ("around":
-       an all-round position) or on a ground bar ("line": a line to hold).
+    3. draws our own glyph on the plate: a shield with chevrons, standing in a ground ring (a position to defend).
   The glyphs are original artwork defined by the coordinates below.
 .PARAMETER Name
   The button's name: files are <Name>_00..03.tga.
-.PARAMETER Glyph
-  around or line.
 .PARAMETER Icons
   Hashtable: stock icon name -> array of 4 byte arrays (states 00..03), as read from scene.pak.
 .PARAMETER OutDir
@@ -24,7 +21,6 @@ param(
     [Parameter(Mandatory)][hashtable]$Icons,
     [Parameter(Mandatory)][string]$OutDir,
     [Parameter(Mandatory)][string]$Name,
-    [Parameter(Mandatory)][ValidateSet('around', 'line')][string]$Glyph,
     [string]$PreviewPng
 )
 $ErrorActionPreference = 'Stop'
@@ -83,16 +79,9 @@ $shield.AddLine(194, 52, 194, 128)                                              
 $shield.AddBezier(194, 128, 194, 172, 160, 204, 128, 222)                             # right curve to the point
 $shield.AddBezier(128, 222, 96, 204, 62, 172, 62, 128)                                # left curve back up
 $shield.CloseFigure()
-if ($Glyph -eq 'around') {
-    # Ground ring seen at an angle (thicker towards the viewer), as on the stock medic-zone icon: an area order.
-    $g.FillEllipse([Drawing.Brushes]::White, 20, 90, 216, 124)
-    $g.FillEllipse([Drawing.Brushes]::Black, 36, 98, 184, 98)
-} else {
-    # A bar on the ground with turned-up ends: the line to hold.
-    $g.FillRectangle([Drawing.Brushes]::White, 34, 184, 188, 24)
-    $g.FillRectangle([Drawing.Brushes]::White, 34, 156, 24, 52)
-    $g.FillRectangle([Drawing.Brushes]::White, 198, 156, 24, 52)
-}
+# Ground ring seen at an angle (thicker towards the viewer), as on the stock medic-zone icon: an area order.
+$g.FillEllipse([Drawing.Brushes]::White, 20, 90, 216, 124)
+$g.FillEllipse([Drawing.Brushes]::Black, 36, 98, 184, 98)
 # The shield stands above the ground mark, reduced, with a dark gap where the two meet.
 $g.TranslateTransform(128, 40); $g.ScaleTransform(0.68, 0.68); $g.TranslateTransform(-128, -40)
 $gap = New-Object Drawing.Pen([Drawing.Color]::Black, 22); $gap.LineJoin = 'Round'

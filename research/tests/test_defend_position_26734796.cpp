@@ -44,7 +44,7 @@ struct Scene {
 };
 unsigned found(const s::World& w) {
     unsigned n = 0;
-    dp::scan(w, [&](Address, dp::Kind) { ++n; });
+    dp::scan(w, [&](Address) { ++n; });
     return n;
 }
 } // namespace
@@ -60,10 +60,9 @@ int main() {
     assert(found(scene.world(105)) == 0);
     assert(found(scene.world(115)) == 1 && dp::stat_markers_seen == 1);
     assert(found(scene.world(200)) == 0);
-    scene.add("defend_line"); // the other kind of marker
+    scene.add("defend_zone"); // a second marker
     assert(found(scene.world(250)) == 1);
-    assert(dp::kind_of("defend_line") == dp::Kind::line && dp::kind_of("defend_zone") == dp::Kind::around &&
-           dp::kind_of("sandbag") == dp::Kind::none);
+    assert(dp::is_marker("defend_zone") && !dp::is_marker("sandbag"));
     scene.add("defend_zone_vis"); // a longer name is not the marker
     assert(found(scene.world(300)) == 0);
 
@@ -87,7 +86,7 @@ int main() {
     Scene small;
     small.add("defend_zone");
     assert(found(small.world(800)) == 0 && dp::stat_markers_seen == 0);
-    small.add("defend_line");
+    small.add("defend_zone");
     assert(found(small.world(900)) == 1);
     assert(found(small.world(10)) == 0); // reset, but 10 ticks is inside the first half second
     assert(found(small.world(20)) == 0); // both are old now
@@ -105,58 +104,83 @@ int main() {
     paused.add("defend_zone");
     assert(found(paused.world(30)) == 1);
 
-    // The drag's length is read from the marker's world bounding box, corrected for its turn.
-    {
-        Entity marker("defend_zone", 900);
-        alignas(16) unsigned char box[0x40]{};
-        const Address box_ptr = reinterpret_cast<Address>(box);
-        std::memcpy(marker.bytes + 0x5A8, &box_ptr, sizeof box_ptr);
-        const auto place = [&](float half) {
-            const float lo[3] = {100.f - half, 200.f - half, -5.f}, hi[3] = {100.f + half, 200.f + half, 9.f};
-            const float pos[3] = {100.f, 200.f, 0.f};
-            std::memcpy(box + 0x08, lo, sizeof lo);
-            std::memcpy(box + 0x14, hi, sizeof hi);
-            std::memcpy(marker.bytes + 0x74, pos, sizeof pos);
-        };
-        const auto near_value = [](float a, float b) { return std::fabs(a - b) < .002f; };
-        place((dp::box_side + dp::box_margin) / 2);
-        assert(near_value(dp::drag_scale(marker.ptr(), 0.f), 1.f));
-        place((dp::box_side * 2 + dp::box_margin) / 2);
-        assert(near_value(dp::drag_scale(marker.ptr(), 1.5708f), 2.f));
-        place((dp::box_side + dp::box_margin) / 2 * 1.41421f); // a square turned 45 degrees fills a wider box
-        assert(near_value(dp::drag_scale(marker.ptr(), .7854f), 1.f));
-        const float off[3] = {5000.f, 200.f, 0.f}; // a box that does not contain the marker is not its box
-        std::memcpy(marker.bytes + 0x74, off, sizeof off);
-        assert(dp::drag_scale(marker.ptr(), 0.f) == 0.f);
-        Entity bare("defend_zone", 901);
-        assert(dp::drag_scale(bare.ptr(), 0.f) == 0.f);
-    }
-
     { // where the posts go
         namespace p = dp::policy;
         const auto near_value = [](float a, float b) { return std::fabs(a - b) < .01f; };
-        const s::Vec3 start{100.f, 200.f, 7.f}, east{1.f, 0.f, 0.f};
-        // four men on a 80-unit line: evenly spread, half a gap in from each end, on the marker's height
-        assert(near_value(p::line_spot(start, east, 80.f, 0, 4).x, 110.f));
-        assert(near_value(p::line_spot(start, east, 80.f, 3, 4).x, 170.f));
-        assert(near_value(p::line_spot(start, east, 80.f, 3, 4).y, 200.f) && p::line_spot(start, east, 80.f, 0, 1).z == 7.f);
-        // staggered: neighbours on opposite sides of the row, never nudged past half a gap
-        for (unsigned i = 0; i < 12; ++i) {
-            assert(p::stagger(i).across * p::stagger(i + 1).across < 0.f);
-            assert(std::fabs(p::stagger(i).along) < .5f);
+        const s::Vec3 start{100.f, 200.f, 7.f};
+        // shelling: one impact on top of him or two close by; a single near miss is not, nor is none
+        assert(p::shelled(1, 8.f) && p::shelled(2, 18.f) && !p::shelled(1, 15.f) && !p::shelled(0, 0.f));
+        { // the refuge lies away from the danger and away from the enemy, at the asked distance
+            const s::Vec3 man{0, 0, 0}, r = p::refuge(man, {10, 0, 0}, {0, 10, 0}, 100.f);
+            assert(r.x < -60.f && r.y < -60.f && near_value(std::hypot(r.x, r.y), 100.f));
+            const s::Vec3 on_him = p::refuge(man, man, {0, 10, 0}, 50.f); // the danger is where he stands
+            assert(near_value(on_him.y, -50.f) && near_value(on_him.x, 0.f));
         }
-        assert(near_value(p::line_spot(start, east, 80.f, 0, 4, .5f).x, 120.f));
-        assert(near_value(p::line_spot(start, east, 80.f, 0, 1).x, 140.f)); // one man: the middle
-        // ring: first man due +X, a quarter of the men later due +Y
-        assert(near_value(p::ring_spot(start, 50.f, 0, 4).x, 150.f) && near_value(p::ring_spot(start, 50.f, 1, 4).y, 250.f));
-        // a click gives the ring as drawn, widened for many men; a drag sets it
-        assert(near_value(p::ring_radius(1.f, 2, 20.f), 100.f));                      // the ring as drawn: 5 m
-        assert(near_value(p::ring_radius(1.f, 16, 20.f), 16 * 3.f * 20.f / p::turn)); // 3 m of perimeter a man
-        assert(near_value(p::ring_radius(.5f, 16, 20.f), 50.f) && near_value(p::ring_radius(3.f, 2, 20.f), 300.f));
-        assert(dp::drag_metres(dp::Kind::line) == 10.f && dp::drag_metres(dp::Kind::around) == 5.f);
-        // the front is the side away from where the men come from
-        assert(near_value(p::front(start, east, 80.f, {140.f, 100.f, 0.f}).y, 1.f));
-        assert(near_value(p::front(start, east, 80.f, {140.f, 300.f, 0.f}).y, -1.f));
+        // a man shifts only beside a loss, not twice in a row, one at a time, and only when orderable
+        assert(p::may_shift(true, false, false, true));
+        assert(!p::may_shift(false, false, false, true) && !p::may_shift(true, true, false, true));
+        assert(!p::may_shift(true, false, true, true) && !p::may_shift(true, false, false, false));
+        // the area's spots: inside the ring, on the marker's height, spread out
+        for (unsigned n : {1u, 4u, 9u, 16u}) {
+            float nearest = 1e9f;
+            for (unsigned i = 0; i < n; ++i) {
+                const auto a = p::area_spot(start, 100.f, i, n);
+                assert(std::hypot(a.x - start.x, a.y - start.y) < 100.f && a.z == start.z);
+                for (unsigned j = i + 1; j < n; ++j) {
+                    const auto b = p::area_spot(start, 100.f, j, n);
+                    nearest = std::min(nearest, std::hypot(a.x - b.x, a.y - b.y));
+                }
+            }
+            assert(n == 1 || nearest > 100.f / std::sqrt(static_cast<float>(n))); // nobody on top of another
+        }
+        assert(!near_value(p::area_spot(start, 100.f, 1, 4, 1.2f).x, p::area_spot(start, 100.f, 1, 4).x));
+        // the area: the 5 m ring shown, or 14 square metres a man
+        assert(near_value(p::area_radius(2, 20.f), 100.f));
+        assert(near_value(p::area_radius(16, 20.f), std::sqrt(16 * 14.f / 3.14159265f) * 20.f));
+        { // the plan: cover first, only its shielded side, the rest of the men behind the cover line
+            const p::Vec3 centre{0, 0, 3.f}, north{0, 1.f, 0}; // the threat is to the north (+y)
+            // a sandbag row along y = 40: its south face shields, its north face does not
+            std::vector<p::Place> places;
+            for (int x = -80; x <= 80; x += 20) {
+                places.push_back({{static_cast<float>(x), 30.f, 0}, 5, true});
+                places.push_back({{static_cast<float>(x), 50.f, 0}, 5, false});
+            }
+            places.push_back({{500.f, 30.f, 0}, 5, true}); // shielded, but outside the area
+            std::array<p::Planned, 12> out{};
+            p::plan(centre, 120.f, north, places.data(), static_cast<unsigned>(places.size()), 12, 20.f, out.data());
+            unsigned in_cover = 0;
+            for (unsigned i = 0; i < 12; ++i) {
+                in_cover += out[i].cover;
+                assert(out[i].at.z == centre.z);
+                if (out[i].cover)
+                    assert(out[i].at.y == 30.f && std::fabs(out[i].at.x) <= 80.f); // the shielded face, in the area
+                else
+                    assert(out[i].at.y <= 30.f - 2.5f * 20.f + .01f); // in the open: behind the cover line
+                for (unsigned j = i + 1; j < 12; ++j) // nobody on top of another
+                    assert(std::hypot(out[i].at.x - out[j].at.x, out[i].at.y - out[j].at.y) >= 2.f * 20.f - .01f);
+            }
+            assert(in_cover == 5); // places 20 units apart, men 40 apart: every second place
+            // one or two men: the cover nearest the centre
+            p::plan(centre, 120.f, north, places.data(), static_cast<unsigned>(places.size()), 2, 20.f, out.data());
+            assert(out[0].cover && out[1].cover && out[0].at.x == 0.f && std::fabs(out[1].at.x) == 40.f);
+            // no usable cover: staggered spots filling the area
+            for (auto& place : places) place.usable = false;
+            p::plan(centre, 120.f, north, places.data(), static_cast<unsigned>(places.size()), 6, 20.f, out.data());
+            for (unsigned i = 0; i < 6; ++i)
+                assert(!out[i].cover && std::hypot(out[i].at.x, out[i].at.y) < 120.f);
+        }
+        // roles, facing an enemy: submachine gun forward, medic and sniper back, machine gun on the
+        // axis, anti-tank on a flank; a rifleman has no preference
+        using R = p::Role;
+        assert(p::suits(R::smg, true, .8f, 0, .8f) > p::suits(R::smg, true, -.8f, 0, .8f));
+        assert(p::suits(R::medic, true, -.8f, 0, .8f) > p::suits(R::medic, true, .2f, 0, .2f));
+        assert(p::suits(R::sniper, true, -.6f, .5f, .8f) > p::suits(R::sniper, true, .6f, .5f, .8f));
+        assert(p::suits(R::mg, true, .3f, 0, .3f) > p::suits(R::mg, true, .3f, .8f, .9f));
+        assert(p::suits(R::at, true, 0, .9f, .9f) > p::suits(R::at, true, .9f, 0, .9f));
+        assert(p::suits(R::rifle, true, .9f, 0, .9f) == p::suits(R::rifle, false, 0, 0, 0));
+        // all round: medic and sniper inside, the others on the edge
+        assert(p::suits(R::medic, false, 0, 0, .1f) > p::suits(R::medic, false, 0, 0, .9f));
+        assert(p::suits(R::mg, false, 0, 0, .9f) > p::suits(R::mg, false, 0, 0, .1f));
     }
 
     std::puts("Defend position: marker scan and post policy fixtures passed.");

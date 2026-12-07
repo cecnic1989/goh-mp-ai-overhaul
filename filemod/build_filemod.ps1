@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-  Builds the optional companion file mod "goh_ai_defend_ui": the Defend line and Defend all-round buttons
-  and their markers.
+  Builds the optional companion file mod "goh_ai_defend_ui": the Defend position button and its
+  marker.
 .DESCRIPTION
   The DLL cannot add a button to the game's command panel; that takes game resource files. This script
   generates a small, separate file mod from the installed game's own files plus the sources in filemod/src,
@@ -14,14 +14,12 @@
     mod.info
     localizations/default/interface/text/goh_ai_defend.pot   button texts, from src
     resource/
-      interface/action/fortify.set               vanilla + src/fortify.append.set  (the two actions)
-      set/panel_control/right_special.set        vanilla + two buttons in slots that infantry leave empty
-      set/breed/presets/perks/skills.inc         vanilla + both actions in the basic fortification list
-      entity/service/pointer/defend_zone.def     all-round marker, from src; .mdl copied from medic_zone.mdl
-      entity/service/pointer/defend_ring.ebm     from src; defend_ring.tga drawn by make_marker.ps1
-      entity/service/pointer/defend_line.*       line marker: .def .mdl .mtl from src; mesh and texture
-                                                 drawn by make_line.ps1
-      interface/scene/panel_control/defend_*_NN.tga   our icons, drawn by make_icon.ps1
+      interface/action/fortify.set               vanilla + src/fortify.append.set  (the action)
+      set/panel_control/right_special.set        vanilla + the button in a slot that infantry leave empty
+      set/breed/presets/perks/skills.inc         vanilla + the action in the basic fortification list
+      entity/service/pointer/defend_zone.def     the marker, from src (it shows the game's own selection
+                                                 ring); .mdl copied from medic_zone.mdl
+      interface/scene/panel_control/defend_position_NN.tga   our icon, drawn by make_icon.ps1
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Out,
@@ -91,26 +89,25 @@ function Assert-Balanced([string]$name, [string]$text) {
     if ($open -ne $close -or $po -ne $pc) { throw "$name is unbalanced: braces $open/$close, parentheses $po/$pc" }
 }
 
-# The two buttons. Name = action, button and icon name; Entity is named in src/fortify.append.set.
-# Slot: a slot of the "special" panel that is empty for infantry (column 1, row 1 holds only a vehicle
-# button; column 2, row 2 holds nothing). Anchor: the vanilla line the button is inserted next to.
+# The button. Name = action, button and icon name; the entity is named in src/fortify.append.set.
+# Slot: a slot of the "special" panel that is empty for infantry (column 2, row 2 holds nothing).
+# Anchor: the vanilla line the button is inserted next to.
 $buttons = @(
-    @{ Name = 'defend_line';   Glyph = 'line';   Slot = '1 1'; Note = 'Defend line marker';      Anchor = '{gc_cp_state_speed';        Before = $true }
-    @{ Name = 'defend_around'; Glyph = 'around'; Slot = '2 2'; Note = 'Defend all-round marker'; Anchor = '; // empty {position 2 2}'; Before = $false }
+    @{ Name = 'defend_position'; Slot = '2 2'; Note = 'Defend position marker'; Anchor = '; // empty {position 2 2}'; Before = $false }
 )
 
 # mod.info
-$info = "{mod`r`n`t{name `"AI Overhaul: Defend buttons`"}`r`n`t{desc `"Adds the Defend line and Defend all-round buttons and markers used by the AI Overhaul DLL. Single-player only.`"}`r`n`t{minGameVersion `"any`"}`r`n`t{maxGameVersion `"any`"}`r`n}`r`n"
+$info = "{mod`r`n`t{name `"AI Overhaul: Defend button`"}`r`n`t{desc `"Adds the Defend position button and marker used by the AI Overhaul DLL. Single-player only.`"}`r`n`t{minGameVersion `"any`"}`r`n`t{maxGameVersion `"any`"}`r`n}`r`n"
 [IO.File]::WriteAllBytes((Join-Path $Out 'mod.info'), $latin1.GetBytes($info))
 
-# 1. The actions
+# 1. The action
 $fortify = $latin1.GetString((Read-PakBytes 'interface\interface.pak' 'action/fortify.set'))
 if (-not $fortify.EndsWith("`n")) { $fortify += "`r`n" }
 $fortify += Get-Crlf (Join-Path $src 'fortify.append.set')
 Assert-Balanced 'fortify.set' $fortify
 Write-Out 'interface\action\fortify.set' $latin1.GetBytes($fortify)
 
-# 2. The buttons in the "special" panel
+# 2. The button in the "special" panel
 $panel = $latin1.GetString((Read-PakBytes 'gamelogic.pak' 'set/panel_control/right_special.set'))
 foreach ($b in $buttons) {
     $block = "`t{$($b.Name)`t$marker $($b.Note)`r`n`t`t{position $($b.Slot)}`r`n`t`t{condition `"human disabled`"}`r`n`t}`r`n"
@@ -119,24 +116,21 @@ foreach ($b in $buttons) {
 Assert-Balanced 'right_special.set' $panel
 Write-Out 'set\panel_control\right_special.set' $latin1.GetBytes($panel)
 
-# 3. The abilities: every soldier using the basic "fortification" preset may place the markers
+# 3. The abilities: every soldier using the basic "fortification" preset may place the marker
 $skills  = $latin1.GetString((Read-PakBytes 'gamelogic.pak' 'set/breed/presets/perks/skills.inc'))
 $ability = -join ($buttons | ForEach-Object { "`t`t{`"fortifications`" `"$($_.Name)`"}`t$marker`r`n" })
 $skills  = Add-AtLine $skills '{"fortifications" "medic_rally"}' $ability 'the fortification preset'
 Assert-Balanced 'skills.inc' $skills
 Write-Out 'set\breed\presets\perks\skills.inc' $latin1.GetBytes($skills)
 
-# 4. The marker entities (each is also its own cursor preview while placing). Text files come from src;
-#    the all-round marker's skeleton is the vanilla medic zone's; the line's mesh and texture and the
-#    ring's texture are drawn by our scripts.
-foreach ($f in 'defend_zone.def', 'defend_ring.ebm', 'defend_line.def', 'defend_line.mdl', 'defend_line.mtl') {
+# 4. The marker entity (also its own cursor preview while placing). Its definition comes from src and
+#    shows the game's own selection ring; its skeleton is the vanilla medic zone's.
+foreach ($f in @('defend_zone.def')) {
     $text = Get-Crlf (Join-Path $src $f)
     Assert-Balanced $f $text
     Write-Out "entity\service\pointer\$f" $latin1.GetBytes($text)
 }
 Write-Out 'entity\service\pointer\defend_zone.mdl' (Read-PakBytes 'entity\entity.pak' 'service/pointer/medic_zone.mdl')
-& (Join-Path $PSScriptRoot 'make_line.ps1') -OutDir (Join-Path $res 'entity\service\pointer')
-& (Join-Path $PSScriptRoot 'make_marker.ps1') -OutFile (Join-Path $res 'entity\service\pointer\defend_ring.tga')
 
 # 5. Button texts (tooltip, key-binding name). The game's texts are gettext files under localizations/.
 $potDir = Join-Path $Out 'localizations\default\interface\text'
@@ -145,7 +139,6 @@ New-Item -ItemType Directory -Force $potDir | Out-Null
 
 # 6. Our own icons, drawn by make_icon.ps1 on the button plate recovered from the stock panel icons.
 #    Set GOH_ICON_PREVIEW to a .png path to also get enlarged pictures of the four states
-#    (<name>_line.png and <name>_around.png).
 $preview = $env:GOH_ICON_PREVIEW
 if ($preview) { $preview = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($preview) }
 $stock = @{}
@@ -162,10 +155,10 @@ try {
 foreach ($b in $buttons) {
     $sheet = $null
     if ($preview) {
-        $sheet = [IO.Path]::GetFileNameWithoutExtension($preview) + "_$($b.Glyph)" + [IO.Path]::GetExtension($preview)
+        $sheet = [IO.Path]::GetFileName($preview)
         $sheet = Join-Path (Split-Path -Parent $preview) $sheet
     }
-    & (Join-Path $PSScriptRoot 'make_icon.ps1') -Icons $stock -Name $b.Name -Glyph $b.Glyph -OutDir (Join-Path $res 'interface\scene\panel_control') -PreviewPng $sheet | Out-Null
+    & (Join-Path $PSScriptRoot 'make_icon.ps1') -Icons $stock -Name $b.Name -OutDir (Join-Path $res 'interface\scene\panel_control') -PreviewPng $sheet | Out-Null
 }
 
 $count = @(Get-ChildItem $res -Recurse -File).Count

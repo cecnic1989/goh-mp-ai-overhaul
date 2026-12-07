@@ -1,11 +1,12 @@
 
-; [GOH-AI] Defend orders: two placeable markers that the AI Overhaul DLL reads.
-;   defend_line    press at one end of the line to hold, drag to the other end, release.
-;   defend_around  click the centre of an all-round position; drag outward to set its radius.
-; A click places the marker; press-and-drag also turns it toward the drag (AbleRotate) and scales it by
-; the drag's length (ScaleFromSize N, as the vanilla medic zone does: one unit of scale for every N
-; metres dragged, so a plain click leaves a line of 10 m or a ring of 5 m radius). The DLL reads spot, direction and
-; length from the placed marker. The marker is its own cursor preview.
+; [GOH-AI] Defend position: one placeable marker that the AI Overhaul DLL reads.
+; Click a spot, or press there and drag towards where the enemy is expected. Press-and-drag turns the
+; marker toward the drag (AbleRotate). The DLL reads spot and direction from the placed marker and
+; decides the rest itself. The drag also sizes the ring (ScaleFromSize 5: the placed marker is scaled
+; by the drag in metres over 5, and the ring is 5 m at scale 1, so its edge ends under the cursor).
+; The preview drawn while dragging is scaled by the game from the marker's placement volume instead;
+; defend_zone.def sizes that volume so that both match (measured in game). A plain click places the
+; 5 m ring and leaves the size of the area to the DLL.
 ; Rotation -90 makes the marker's own +X axis point along the drag (measured in game: with 0 it points
 ; a quarter turn off).
 (define "defend_marker"
@@ -16,7 +17,7 @@
 		{Entity "%entity"}
 		{Rotation %rotation}
 		{AbleRotate}
-		{ScaleFromSize %metres}
+		{ScaleFromSize 5}
 		{TerrainRestrictions %restrictions}
 		{Key "actions/%name"}
 		{Instructions
@@ -25,5 +26,4 @@
 	}
 )
 
-("defend_marker"	name(defend_line)	entity(defend_line)	rotation(-90.0)	metres(10)	restrictions("water") )
-("defend_marker"	name(defend_around)	entity(defend_zone)	rotation(-90.0)	metres(5)	restrictions("water") )
+("defend_marker"	name(defend_position)	entity(defend_zone)	rotation(-90.0)	restrictions("water") )

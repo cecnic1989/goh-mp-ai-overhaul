@@ -1545,6 +1545,8 @@ struct Trampolines {
     Test follower{}, follow{}, replan{}, update{}, detour{}, injury{}, movement{};
     SearchFn search{};
     Retreat retreat{};
+    void (*set_follow)(Address, Byte){};
+    Void commanded{};
 };
 inline Trampolines original{};
 #if defined(_MSC_VER)
@@ -1695,10 +1697,27 @@ inline void cover_execute(Address state) {
     }
     original.cover_execute(state);
 }
+// Set by a feature that posts men: true for a man who has a place of his own to keep.
+inline bool (*keeps_place)(Address actor) = nullptr;
+// Told of every command the player gives a man, alone or with his squad or selection.
+inline void (*on_command)(Address actor) = nullptr;
+// True for a man who holds a post of his own (asked on the game's own thread only).
+inline bool posted(Address brain) {
+    if (!brain || !keeps_place || !accepting.load() || !s::serial_thread()) return false;
+    const Address actor = read<Address>(brain, 0x38);
+    return actor && keeps_place(actor);
+}
+// The soldier's own states ask "am I a follower?" before walking him back to his squad leader: the idle
+// regroup (0x9B0B60, more than 15 m from the leader) and the battle and march states. These are the
+// return addresses of those calls. The squad and interface callers (0x80xxxx, 0xB8xxxx), and so the
+// player's orders, are not in the list.
+inline constexpr std::array<Address, 9> regroup_callers{0x95B5D3, 0x95B6AB, 0x962C80, 0x963427, 0x967733,
+                                                        0x967F88, 0x969097, 0x96A079, 0x9B0B72};
 inline Byte follower(Address b) {
     Guard guard;
+    const Address caller = GOH_TACTICAL_CALLER() - s::base;
     // This one branch chooses the commander-only movement path.
-    if (GOH_TACTICAL_CALLER() == s::base + 0x963427) {
+    if (caller == 0x963427) {
         Context c{};
         if (context(c, b) && c.sub) {
             coordinate(c);
@@ -1707,9 +1726,27 @@ inline Byte follower(Address b) {
             return 0;
         }
     }
+    // A posted man stays at his place: "not a follower" in place of the game's answer.
+    if (std::find(regroup_callers.begin(), regroup_callers.end(), caller) != regroup_callers.end() && posted(b)) return 0;
     return original.follower(b);
 }
 #undef GOH_TACTICAL_CALLER
+// 0x91B620: the game calls it for every member of a group when a command of the player's is delivered
+// (one call site, 0x8E7E4A, and a tail call for a single man): he drops the enemies he was busy with.
+inline void commanded(Address b) {
+    Guard guard;
+    if (on_command && accepting.load() && s::serial_thread())
+        if (const Address actor = read<Address>(b, 0x38)) on_command(actor);
+    original.commanded(b);
+}
+// The squad switches its members' follow flag on (after a leader change, when it stops); the soldier's
+// states then read the flag directly and walk him to the leader. A posted man is not switched on.
+// keeps_place is false from the moment a command of the player's reaches him, so his orders pass.
+inline void set_follow(Address b, Byte on) {
+    Guard guard;
+    if (on && posted(b)) return;
+    original.set_follow(b, on);
+}
 inline Byte follow(Address state) {
     Guard guard;
     Context c{};
@@ -1719,7 +1756,8 @@ inline Byte follow(Address state) {
     } else if (for_ai_march_state(c, state) && c.now < c.soldier->cover_break_until) {
         return 0;
     }
-    return original.follow(state);
+    // A posted man does not follow his leader in battle either.
+    return posted(read<Address>(state, 0x30)) ? Byte{0} : original.follow(state);
 }
 inline Byte replan(Address state) {
     Guard guard;
@@ -2003,7 +2041,7 @@ inline bool settle_after_quant(Address actor) {
            s::callback(actor, c.w) && settle_squad(c, place_soldier);
 }
 } // namespace detail
-inline constexpr unsigned hook_count = 15;
+inline constexpr unsigned hook_count = 17;
 template <class Create, class Remove>
 bool prepare_hooks(Address image, const char* sha, bool enable_prototype, Create create, Remove remove) {
     using namespace detail;
@@ -2025,7 +2063,8 @@ bool prepare_hooks(Address image, const char* sha, bool enable_prototype, Create
         !add(0x961360, post_move<true>, original.cover_timer) || !add(0x969B90, search, original.search) ||
         !add(0x96D4C0, update, original.update) || !add(0x88CBC0, retreat, original.retreat) ||
         !add(0x964160, blocked, original.detour) || !add(0x96BF00, injury, original.injury) ||
-        !add(0x968F20, idle, original.idle)) {
+        !add(0x968F20, idle, original.idle) || !add(0x91B360, set_follow, original.set_follow) ||
+        !add(0x91B620, commanded, original.commanded)) {
         while (count)
             if (remove(staged[--count]) != 0) rollback_pending = true;
         if (!rollback_pending) original = {};
@@ -2048,6 +2087,8 @@ inline unsigned stat_issued() {
 inline void after_hooks_removed() {
     deactivate();
     detail::original = {};
+    detail::keeps_place = nullptr;
+    detail::on_command = nullptr;
     detail::installed = detail::rollback_pending = false;
     detail::release_tables();
     detail::issued = 0;
@@ -2058,22 +2099,25 @@ inline void after_hooks_removed() {
     stat_march_cover = 0;
     stat_cooldown_cover = 0;
 }
-// For Defend position: the best free cover within `radius` metres of `spot`, as a MoveToCover order that
-// is ready to attach (the caller owns it). Only cover that screens the man from `threat` counts; the
-// nearest such place wins. `taken` rejects places that are spoken for. Returns 0 when there is none.
-// Kinds seen in game: 1/2/3 corners, 4 window, 5 low cover (sandbags, fences), 6/7/8 a place to hide
-// behind something tall. A hiding place lets him neither see nor fire, so it counts only indoors.
-inline Address defend_cover_order(const World& w, Address actor, sim::Vec3 spot, sim::Vec3 threat, float radius,
-                                  bool (*taken)(sim::Vec3), sim::Vec3& found) {
+// For Defend position: every cover place the game offers within `radius` metres of `centre`, handed to
+// `each(descriptor, xy, hiding_outdoors)`. False when the search could not run.
+// Kinds (research/notes/decision-catalog-25492057.md, cover kinds; seen unchanged in this build for
+// 2, 4, 5, 6, 7): 1/2/3 corners, 4 window, 5 low cover (sandbags, fences), 6 hide standing and 7 hide
+// squatting behind something tall with no firing height, 8 lying behind a low obstacle, 9/10 bushes.
+// A hiding place (6, 7) lets him neither see nor fire, so `hiding_outdoors` marks those not indoors.
+// The search also returns places near the man himself when `centre` is far from him: hence the radius
+// check here.
+template <class Each>
+inline bool defend_places(const World& w, Address actor, sim::Vec3 centre, float radius, Each each) {
     detail::Context c{};
     c.w = w;
     c.actor = actor;
-    detail::Search search(c, 0, {spot.x, spot.y}, radius);
+    detail::Search search(c, 0, {centre.x, centre.y}, radius);
     detail::put(search.ptr(), 0x124, std::uint16_t{0});
     detail::put(search.ptr(), 0x170, 10.f); // reachable on foot
-    if (!native<s::Test>(0x8B57F0)(search.ptr())) return 0;
+    if (!native<s::Test>(0x8B57F0)(search.ptr())) return false;
     const auto list = s::span(search.ptr(), 0);
-    if (!list.valid(sizeof(detail::Descriptor), 65536)) return 0;
+    if (!list.valid(sizeof(detail::Descriptor), 65536)) return false;
     // The descriptor has no "indoors" flag and no height. Stand-in: the places an object offers outline
     // it (each carries its position in the object's own frame at +0x1C), and a place well inside that
     // outline is indoors. A lone wall, cart or tree has no inside by this measure.
@@ -2081,7 +2125,7 @@ inline Address defend_cover_order(const World& w, Address actor, sim::Vec3 spot,
         int owner;
         float x0, x1, y0, y1;
     };
-    std::array<Outline, 16> outlines{};
+    std::array<Outline, 32> outlines{};
     unsigned outline_count = 0;
     const auto outline_of = [&](int owner) -> Outline* {
         for (unsigned i = 0; i < outline_count; ++i)
@@ -2089,6 +2133,20 @@ inline Address defend_cover_order(const World& w, Address actor, sim::Vec3 spot,
         return nullptr;
     };
     const auto local = [](const detail::Descriptor& d) { return read<std::array<float, 2>>(d.ptr(), 0x1C); };
+    const auto hiding = [](const detail::Descriptor& d) {
+        const int kind = read<int>(d.ptr(), 0);
+        return kind == 6 || kind == 7;
+    };
+    // Only objects that offer a hiding place need an outline. First pass: name them.
+    for (auto it = list.first; it != list.end; it += sizeof(detail::Descriptor)) {
+        const auto d = read<detail::Descriptor>(it);
+        const auto at = local(d);
+        const int owner = read<int>(d.ptr(), 0x18);
+        if (!hiding(d) || !read<int>(d.ptr(), 4) || owner <= 0 || outline_of(owner) ||
+            outline_count == outlines.size() || !std::isfinite(at[0]) || !std::isfinite(at[1]))
+            continue;
+        outlines[outline_count++] = {owner, at[0], at[0], at[1], at[1]};
+    }
     for (auto it = list.first; it != list.end; it += sizeof(detail::Descriptor)) {
         const auto d = read<detail::Descriptor>(it);
         const auto at = local(d);
@@ -2097,8 +2155,6 @@ inline Address defend_cover_order(const World& w, Address actor, sim::Vec3 spot,
         if (auto* o = outline_of(owner)) {
             o->x0 = std::min(o->x0, at[0]), o->x1 = std::max(o->x1, at[0]);
             o->y0 = std::min(o->y0, at[1]), o->y1 = std::max(o->y1, at[1]);
-        } else if (outline_count < outlines.size()) {
-            outlines[outline_count++] = {owner, at[0], at[0], at[1], at[1]};
         }
     }
     const float inset = 1.2f * w.length;
@@ -2108,25 +2164,64 @@ inline Address defend_cover_order(const World& w, Address actor, sim::Vec3 spot,
         return o && at[0] > o->x0 + inset && at[0] < o->x1 - inset && at[1] > o->y0 + inset &&
                at[1] < o->y1 - inset;
     };
-    detail::Descriptor best{};
-    float best_cost = std::numeric_limits<float>::infinity();
     for (auto it = list.first; it != list.end; it += sizeof(detail::Descriptor)) {
         const auto d = read<detail::Descriptor>(it);
         const XY at = d.xy();
         if (!read<int>(d.ptr(), 4) || !std::isfinite(at.x) || !std::isfinite(at.y)) continue;
-        const float cost = std::hypot(at.x - spot.x, at.y - spot.y);
-        if (cost >= best_cost || (taken && taken({at.x, at.y, spot.z}))) continue;
-        if (read<int>(d.ptr(), 0) >= 6 && !indoors(d)) continue;
-        // Cover on the enemy's side of the object is worse than none: only places the object shields.
-        if (!detail::screened_against(d.ptr(), {threat.x, threat.y}, at)) continue;
-        best = d, best_cost = cost;
+        if (std::hypot(at.x - centre.x, at.y - centre.y) > radius * w.length) continue;
+        each(d, at, hiding(d) && !indoors(d));
     }
+    return true;
+}
+// Does this place shield a man standing at it from `threat`? Cover on the enemy's side of its object is
+// worse than none.
+inline bool defend_screened(const detail::Descriptor& d, sim::Vec3 threat) {
+    return detail::screened_against(d.ptr(), {threat.x, threat.y}, d.xy());
+}
+// The best free cover within `radius` metres of `spot`, as a MoveToCover order that is ready to attach
+// (the caller owns it). Only cover that screens the man from `threat` counts; the nearest such place
+// wins. `taken` rejects places that are spoken for. Returns 0 when there is none.
+// With `hiding_ok`, hiding places count anywhere: for a man who must get out of sight, not fight.
+inline Address defend_cover_order(const World& w, Address actor, sim::Vec3 spot, sim::Vec3 threat, float radius,
+                                  bool (*taken)(sim::Vec3), sim::Vec3& found, bool hiding_ok) {
+    detail::Descriptor best{};
+    float best_cost = std::numeric_limits<float>::infinity();
+    defend_places(w, actor, spot, radius, [&](const detail::Descriptor& d, XY at, bool hiding_outdoors) {
+        const float cost = std::hypot(at.x - spot.x, at.y - spot.y);
+        if (cost >= best_cost || (taken && taken({at.x, at.y, spot.z}))) return;
+        if ((!hiding_ok && hiding_outdoors) || !defend_screened(d, threat)) return;
+        best = d, best_cost = cost;
+    });
     if (!std::isfinite(best_cost)) return 0;
     const XY at = best.xy();
     found = {at.x, at.y, spot.z};
-    log::write(log::Level::verbose, "DEFEND-COVER man=%u kind=%d owner=%d at=(%.0f %.0f) from_spot=%.0f",
+    const auto edge = read<std::array<float, 4>>(best.ptr(), 0x38); // the two ends of the cover's edge
+    log::write(log::Level::verbose,
+               "DEFEND-COVER man=%u kind=%d owner=%d at=(%.0f %.0f) from_spot=%.0f edge=(%.0f %.0f)-(%.0f %.0f)",
                read<unsigned>(actor, 0xC0), read<int>(best.ptr(), 0), read<int>(best.ptr(), 0x18),
-               static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(best_cost));
+               static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(best_cost),
+               static_cast<double>(edge[0]), static_cast<double>(edge[1]), static_cast<double>(edge[2]),
+               static_cast<double>(edge[3]));
     return native<Address (*)(const detail::Descriptor*)>(0x8E2770)(&best);
+}
+// For the defend module: the nearest enemy armoured vehicle this man sees within `radius`.
+inline bool defend_armour_seen(const World&, Address actor, float radius, sim::Vec3& where) {
+    const auto list = s::span(read<Address>(actor, 0xdd0), 0x280);
+    if (!list.valid(sizeof(Address), 4096)) return false;
+    const XY self = read<XY>(actor, 0x74);
+    float best = radius * radius;
+    bool seen = false;
+    for (auto it = list.first; it != list.end; it += sizeof(Address)) {
+        const auto sub = read<Address>(it);
+        if (!sub || !pr::hostile_observation(sub) || read<Byte>(sub, 0x6c)) continue;
+        const auto enemy = read<Address>(sub, 0x18);
+        if (!sim::has_actor(enemy) || !detail::armored_class(enemy) || s::has_destruction_tag(enemy)) continue;
+        const XY at = read<XY>(sub, 0x28);
+        const float d2 = p::squared(at - self);
+        if (!(d2 <= best)) continue;
+        best = d2, seen = true;
+        where = {at.x, at.y, 0};
+    }
+    return seen;
 }
 } // namespace goh::tactical_infantry

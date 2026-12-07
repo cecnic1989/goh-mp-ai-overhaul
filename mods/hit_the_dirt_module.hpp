@@ -43,6 +43,10 @@ struct Trap {
 };
 
 inline std::mutex mutex;
+// Heavy impacts not yet collected by next_shell(), in arrival order; guarded by `mutex`.
+inline constexpr float shell_signal = 150.f;
+inline std::array<s::Vec3, 32> shells{};
+inline std::size_t shell_count{};
 inline std::array<Blast, 64> blasts{};
 inline std::size_t head{}, count{};
 inline Address scene{};
@@ -74,6 +78,13 @@ inline bool authorized_thread() {
 inline void publish(const SignalDesc* desc, Address source, const s::Vec3* pos, Address payload) {
     runtime::HookGuard frame(gate);
     s::World w{};
+    // Artillery impacts are published outside the serial section and with a smaller signal radius than
+    // the blasts above (a 105 mm round: type 5, radius 200 units). Queue the bare position; the reader
+    // stamps the time. Nothing of the game is read here.
+    if (enabled() && desc && desc->type == 5 && pos && sim::finite(*pos) && desc->radius >= shell_signal) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (shell_count < shells.size()) shells[shell_count++] = *pos;
+    }
     if (authorized_thread() && desc && desc->type == 5 && pos && sim::finite(*pos) && std::isfinite(desc->radius) &&
         (!source || !(read<Byte>(source, 0x3a) & 1)) && sim::world(image, w) && desc->radius >= 15.f * w.length) {
         std::lock_guard<std::mutex> lock(mutex);
@@ -99,6 +110,13 @@ inline bool near_blast(const s::World& w, s::Vec3 actor) {
         if (d2 > (.1f * w.length) * (.1f * w.length) && d2 <= radius * radius) return true;
     }
     return false;
+}
+// Takes one heavy impact off the queue; false when it is empty.
+inline bool next_shell(s::Vec3& where) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!shell_count) return false;
+    where = shells[--shell_count];
+    return true;
 }
 // Reserve private state before calling the replicating setter (which can re-enter).
 inline bool claim_reaction(const s::World& w, Address actor, Address brain) {
