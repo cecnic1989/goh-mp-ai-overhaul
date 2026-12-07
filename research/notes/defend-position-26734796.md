@@ -312,8 +312,33 @@ Changed after that (owner asked whether the least ring should follow the squad's
 11 -> 66 m2 a man, so the least dragged ring gives about 7.5 m between men (13 m for eight). The
 ring the game draws during the drag does not follow this floor: it is the marker's own scale.
 
-Not looked at by the plan: what a spot can see. Cover is judged by which side it shields; no spot is
-checked for line of sight to the approach, height or dead ground.
+### What a spot can see (2026-12-07, owner asked for line of sight and vantage points)
+
+The scene segment query (`0xA409C0` init, `0xA40A20` set, `0xA40AC0` run; `pr::segment`) takes two
+free world points and needs no order or target, only an owner entity to leave out. `pr::visit_segment`
+takes the owner from the thread-local `pr::scope.actor`; the view hook sets it to the scout for its
+rays and puts it back.
+
+`defend_position::view(w, actor, at, dir)` (set in tu_infantry.cpp): from 0.9 m above the ground at
+the spot (a crouching man's eyes) to 1 m above the ground 40, 80 and 120 m out along `dir`; counts the
+rays with no ground, building or vehicle in between (men and soft materials pass). A spot sees with
+two of three clear. All-round, a man looks straight out from the centre.
+
+`policy::plan` takes a `sees(at)` for spots in the open only. Order of tries: seeing spots at 10 m,
+seeing spots at 7.5 m, then any spot at 10, 7.5, 5, 3 m. With no cover, the even spread is kept when
+every spot sees, and again when too few do. Cover places are not asked: a ray from the place itself
+starts behind its own object.
+
+Sandbox, click at the sandbags (eight men):
+- No obstacle: 33 spots looked at, two foxhole spots moved, blind=0.
+- A house (dutch_mod07) 20 m in front of the centre (`defend_threat.py ... block`): 14 spots looked
+  at; the ten behind the house (x 498 to 774) scored 0, three 1, two off to the west 2; the one man
+  in the open went to one of those two. Seven men took cover, three of them at the house.
+
+Not known: what the query makes of bushes and tree crowns; the cost of a query (a plan asks for up
+to a few dozen spots, three rays each, once per order); why no spot scored 3 in the house run. Not
+done: height as such (a spot that sees further is not preferred over one that just sees), the view
+from cover places, upper floors. Not tried on hilly ground: the sandbox is nearly flat.
 
 ## History and findings (older sections, kept for the addresses and measurements)
 

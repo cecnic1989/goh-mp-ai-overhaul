@@ -210,6 +210,20 @@ int main() {
                                    p::open_gap * .75f * 20.f - .01f);
                 }
             }
+            { // no cover, and only the east half of the ring sees towards the enemy: the men lie there
+                std::array<p::Planned, 4> four{};
+                const float ring = p::area_radius(8, 20.f);
+                p::plan(centre, ring, north, nullptr, 0, 4, 20.f, four.data(), 0.f, [](p::Vec3 at) { return at.x > 0; });
+                for (unsigned i = 0; i < 4; ++i) {
+                    assert(four[i].at.x > 0 && std::hypot(four[i].at.x, four[i].at.y) <= ring + .01f);
+                    for (unsigned j = i + 1; j < 4; ++j)
+                        assert(std::hypot(four[i].at.x - four[j].at.x, four[i].at.y - four[j].at.y) >=
+                               p::open_gap * .75f * 20.f - .01f);
+                }
+                // nowhere sees: the even spread all the same
+                p::plan(centre, ring, north, nullptr, 0, 4, 20.f, four.data(), 0.f, [](p::Vec3) { return false; });
+                for (unsigned i = 0; i < 4; ++i) assert(near_value(four[i].at.x, p::area_spot(centre, ring, i, 4).x));
+            }
             // one or two men: the cover nearest the centre
             p::plan(centre, 120.f, north, places.data(), static_cast<unsigned>(places.size()), 2, 20.f, out.data());
             assert(out[0].cover && out[1].cover && out[0].at.x == 0.f && std::fabs(out[1].at.x) == 100.f);

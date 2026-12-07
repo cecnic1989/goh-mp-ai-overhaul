@@ -12,6 +12,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <utility>
 #include <windows.h>
 
 #include "ai_modules.hpp"
@@ -149,6 +150,25 @@ void on_hooks_enabled(runtime::Address base) {
         namespace pr = target_prio::detail;
         const auto sub = runtime::read<runtime::Address>(brain, 0x3b8);
         return pr::contains(pr::subjects(actor), sub) ? sub : 0;
+    };
+    defend_position::view = [](const ai_support::World& w, runtime::Address actor, ai_support::Vec3 at,
+                               ai_support::Vec3 dir) -> unsigned {
+        namespace pr = target_prio::detail;
+        namespace policy = defend_position::policy;
+        if (!ai_support::ground(w, at)) return 0; // water, or off the map
+        const pr::Vec3 from{at.x, at.y, at.z + policy::view_eye * w.length};
+        // The scene query leaves out its owner: the scout, for the length of these rays.
+        const auto owner = std::exchange(pr::scope.actor, actor);
+        unsigned clear = 0;
+        for (const float range : policy::view_ranges) {
+            ai_support::Vec3 mark{at.x + dir.x * range * w.length, at.y + dir.y * range * w.length, at.z};
+            ai_support::ground(w, mark); // over water the mark keeps the spot's own height
+            const pr::Vec3 to{mark.x, mark.y, mark.z + policy::view_mark * w.length};
+            // Men and soft things (a hedge, a wooden fence) do not count as in the way.
+            clear += pr::segment({0, 0, 0, 0, from, to, false}, nullptr, true);
+        }
+        pr::scope.actor = owner;
+        return clear;
     };
     defend_position::stand_up = [](runtime::Address actor) { posture(actor, 0); };
     defend_position::go_prone = [](runtime::Address actor) { posture(actor, 1); };
