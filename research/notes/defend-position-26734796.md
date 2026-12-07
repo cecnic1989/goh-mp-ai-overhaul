@@ -21,7 +21,7 @@ One button, "Defend position" (special panel slot 2,2, entity `defend_zone`): ho
   makes them the same ring. The vanilla medic zone has 364 and grows on release ("it expands twice").
 - The DLL reads the scale from the world bounding box of that Volume (`entity+0x5A8`, min `+0x08`, max
   `+0x14`): scale = (width / (|cos yaw| + |sin yaw|) - 20) / 200. Checked against click markers at both
-  ends of four drags: within 1 percent. Radius = 5 m x scale, at least 3 m.
+  ends of four drags: within 1 percent. Radius = 5 m x scale, never under the ring a click shows (5 m) nor under 7 m2 a man (`policy::ring_floor`: 5.2 m for twelve, 6 m for sixteen).
 - Yaw = atan2(m[1], m[0]) of the 3x3 at `entity+0x50`; `Rotation -90` makes the marker's +X point
   along the drag. A click reads yaw -90 and scale 1.
 
@@ -29,7 +29,7 @@ One button, "Defend position" (special panel slot 2,2, entity `defend_zone`): ho
 - One threat direction for everyone. Cover places inside the ring are surveyed once
   (`tactical_infantry::defend_places`); only places that shield from the threat are usable, a hiding
   place (kinds 6, 7) only indoors. Usable places are taken nearest the centre first, 2 m apart.
-- Men left over lie prone in staggered rows 2.5 m behind the rearmost taken cover, 3 m abreast; with no
+- Men left over lie prone in staggered rows 2.5 m behind the foremost taken cover, 3 m abreast, inside the ring; with no
   cover at all they fill the ring on a spiral. Nobody is planned on the enemy's side of the cover.
 - Roles from weapon tags (`role_of` in `tu_infantry.cpp`): medic, sniper, machine gun, anti-tank,
   submachine gun, rifle. Specialists choose first (`policy::suits`): machine gun on the axis, anti-tank
@@ -77,8 +77,8 @@ shells within 45 m in the last 10 s: hit the deck (once), stay; shells over: up 
 cover to a crouch, posture 2; a man in the open stays prone); enemy armour within 60 m and no anti-tank
 weapon: out of its sight; a man lost beside him: ask for a better place; else stay. Nobody runs while
 shells fall.
-- The reactions are OFF unless `[testing] defend_react` in the INI asks for them (1 shells, 2 armour,
-  4 losses; read live). Only shells has been tested with the decision function.
+- Shells and armour are ON by default (owner, 2026-12-07); `[testing] defend_react` in the INI chooses
+  others for a test (bits: 1 shells, 2 armour, 4 losses; read live). Losses is untested and off.
 - Heavy impacts come from hit_the_dirt's queue (`next_shell`): signal type 5, radius 200 for a 105 mm
   round, published outside the serial section. The queue stamps each with the wall clock, drops its
   oldest when full, and hands out only impacts of the last second; the defence collects them twice a
@@ -111,19 +111,64 @@ shells fall.
 - Return from a refuge when the armour has gone (60 s quiet) has not been seen in a test yet.
 - A man in cover sometimes shifts a few metres on his own (seen: one anti-tank man, 3 m after 37 s).
 - A medic or a man on a mod errand when the order is given is released and not posted again.
-- "Good view point" in the choice of places; upstairs windows.
-- Multiplayer: nothing tells whose marker it is. On a host, another player's marker would post the
-  host's own selected men. No single-player check is known yet; the feature is single-player only.
-- A command of the player's within 0.3 s after the marker is seen is taken for the command that placed
-  it and ignored; one given before the marker is seen (scan every 0.5 s) finds no post to end. The men
-  then walk to the post once they are idle.
-- A click on the spot the men stand on, with no enemy known, has no front, but cover is still judged
-  against the marker's default direction (world -Y).
-- A drawn ring is never smaller than 3 m, nor than half the radius the headcount would get on a click.
-- The shell queue in hit_the_dirt (`next_shell`) is only drained by a holding man with `react_shells`
-  on: it fills up and goes stale. To be rebuilt with the shelling reaction.
-- The two generic hooks (`0x91B360`, `0x91B620`) sit in tactical_infantry's hook set; a hook set of
-  their own would keep that module closer to upstream.
+- "Good view point" in the choice of places; upstairs windows; cover type by weapon (window for the
+  sniper, low wall for the machine gun): the kinds the game reports are not mapped yet.
+- Markers stay on the ground; a quick click on a spot where a man lies did not place a marker in the
+  test harness (a press-drag there did).
+- The shell queue in hit_the_dirt (`next_shell`) is drained by the defence only while posts exist and
+  `react_shells` is on; otherwise it fills and drops its oldest.
+- The two generic hooks (`0x91B360`, `0x91B620`) sit in tactical_infantry's hook set. They do not
+  depend on that module's toggle (its `accepting` flag is set whenever the hooks are installed), so
+  moving them would only be tidiness; left where they are.
+- Planned next (owner, 2026-12-07): foxholes for the men left in the open, and a medic's aid tent as a
+  bandage refill point, both through the game's own construction and supply mechanisms if they can
+  be driven (`set/interaction_entity/construction/foxhole.inc`; auto_resupply already walks men to
+  supply crates when it is safe and returns a Hold Position man to his post).
+
+### Changes of 2026-12-07 (second round, owner's review)
+- Single-player only, enforced: `runtime::is_host_emit` (`0xC2B740`) is true only with the multiplayer
+  core present in mode 2 (or 4) and the service's authority virtual true, so it is false in
+  single-player; a marker seen while it is true is logged and ignored.
+- The player's order: measured in game, placing the marker gives the men NO command through
+  `0x91B620`. So every command ends the post at once (the old 0.3 s grace is gone). A command that
+  reaches a man while a marker lies there that has no posts yet (`on_command` looks for one, once per
+  command) is remembered (`detail::ordered_since`), and his post starts released; this also holds
+  while the game is paused or slowed. Test: a right-click move 0.5 s after the placing click released
+  12 of 12.
+- Direct control (chassis `+0x18`) releases the man.
+- Away from his place without an order of the player's: he keeps his post. While auto_medic has work
+  for him (`auto_medic::occupied`, as medic or smoke donor) he is left alone entirely, and that
+  module walks a Hold Position medic home itself (`return_home`); the same for resupply trips,
+  squad logistics, scavenging and gun crews (`on_errand` in `tu_infantry.cpp`). Otherwise, away AND
+  idle for 20 s: sent back (`again`), at most 3 times (`fetch_most`); busy elsewhere for 10 minutes:
+  released (180 s was too short: two medics treating a string of wounded were dropped).
+- The ring is the area: no spot is planned outside it. Open spots go in rows behind the FOREMOST cover
+  in use, never in front of a man in cover within 2 m of his line of fire (`lane`); when the rows are
+  full, the free spots of the even spread, then closer together.
+- A click among the men (no further from their middle than they are spread, at least 3 m) with no
+  enemy known is all-round: no facing, every cover place judged against an enemy straight out from
+  the centre through it (`policy::outward`), each post's threat likewise.
+- Cover by role: machine gun, anti-tank, sniper, medic, submachine gun claim in that order, and a
+  cover place outweighs where a spot lies (`cover_worth`); riflemen take what is left. Test (12 men,
+  6 cover places at the bags): mg, both at, sniper, medic and one smg in cover, rifles in the open.
+
+- In-game checks of this round (2026-12-07, sandbox; `local-work/defend_accept.py` knows all-round
+  orders and the line-of-fire rule now):
+  - Sandbags, 12 men, 5.2 m ring: PASS, nobody moved more than 0.3 m in 40 s.
+  - All-round (no enemy on the map, click between the men): 12 men, 9 in cover on the outward side,
+    3 prone, PASS.
+  - Artillery (18 x 105 mm, 16 men posted): all down at the first impact, no post dropped, nobody
+    killed, 13 knocked down (the scenario's last six rounds land on the bags). A posted medic claimed
+    a patient and threw smoke; he was knocked down 4 s later, so treatment and return were not seen.
+  - Tank (comes to 10 m, then is taken off the map): six or seven men without shielding cover moved to
+    the bags one by one and sheltered; after the quiet time they walked back and lay down at their
+    own places. The first wait was 2 min 16 s: the "still dangerous" check looked back a whole quiet
+    time and the quiet time was then counted again; it now looks back 3 s (`danger_fresh`).
+    A tank driven "back" by the scenario parked 12 m away and the men rightly stayed sheltered.
+- Test rig: the owner's second monitor is 2560x1440 (the first 5120x2160). The panel keeps its pixel
+  size and its distance from the bottom-right corner (toggle 2474,1350; Defend 2474,1402); scene
+  points scale by 2/3 about the screen centre. `local-work/NOGUARD` switches the PC-in-use guards off
+  (owner, 2026-12-07). Wait 30 s after the mission's BEGIN mark before the first click.
 
 ## History and findings (older sections, kept for the addresses and measurements)
 

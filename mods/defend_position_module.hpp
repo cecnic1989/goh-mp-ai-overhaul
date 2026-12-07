@@ -3,6 +3,7 @@
 #include "ai_support_26734796.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 
 // Defend position: the selected men hold a point. The companion file mod (filemod/) lets the player
@@ -27,6 +28,8 @@ using runtime::Address;
 using runtime::Byte;
 using runtime::Tick;
 using s::read;
+using Clock = std::chrono::steady_clock;
+using Moment = Clock::time_point;
 
 // The marker entity's name, also its {props} tag (filemod/src/defend_zone.def).
 inline constexpr char marker_name[] = "defend_zone";
@@ -148,14 +151,30 @@ inline Vec3 area_spot(Vec3 centre, float radius, unsigned i, unsigned n, float p
 }
 // The area to hold: the ring the player dragged, or for a click wider at `room` square metres a man.
 inline constexpr float room = 14.f;
-inline constexpr float ring_least = 3.f; // metres: a dragged ring smaller than this counts as this
 inline float area_radius(unsigned men, float metre) {
     return std::max(ring_metres, std::sqrt(static_cast<float>(men) * room / (turn / 2))) * metre;
+}
+// A dragged ring is kept as drawn, down to the ring a click shows (ring_least) and to `packed` square
+// metres a man, half the room a click gives: 5 m up to eleven men, 5.2 m for twelve, 6 m for sixteen.
+// Tighter than that, one shell takes the whole squad.
+inline constexpr float ring_least = ring_metres, packed = 7.f;
+inline float ring_floor(unsigned men, float metre) {
+    return std::max(ring_least, std::sqrt(static_cast<float>(men) * packed / (turn / 2))) * metre;
+}
+// A click on the ground the men already stand on, with no enemy known, has no front: the defence is
+// all-round. `off`: from the middle of the men to the click; `spread`: how far they stand from their middle.
+inline bool has_front(float off, float spread, float metre) {
+    return off > std::max(3.f * metre, spread);
+}
+// All-round, every place is judged against an enemy straight out from the centre through it.
+inline Vec3 outward(Vec3 centre, Vec3 at, float distance, Vec3 otherwise) {
+    const float dx = at.x - centre.x, dy = at.y - centre.y, len = std::hypot(dx, dy);
+    return len > 1e-3f ? Vec3{at.x + dx / len * distance, at.y + dy / len * distance, at.z} : otherwise;
 }
 // The squad's plan of positions. Cover comes first: `places` are the cover places the game offers in
 // the area, `usable` when the place shields a man from the threat (and is no mere hiding place out of
 // doors). The usable places nearest the centre are taken, at least `gap` apart. Men left over lie in
-// the open BEHIND the cover line, in staggered rows: never in front of cover somebody is using. With
+// the open behind the foremost cover, in staggered rows, and never in front of a man in cover. With
 // no usable cover at all, the men fill the area in staggered spots. `facing`: unit vector to the threat.
 struct Place {
     Vec3 at;
@@ -166,7 +185,7 @@ struct Planned {
     Vec3 at;
     bool cover;
 };
-inline constexpr float gap = 2.f, behind = 2.5f, abreast = 3.f; // metres
+inline constexpr float gap = 2.f, behind = 2.5f, abreast = 3.f, lane = 2.f; // metres
 inline constexpr float reach_most = 30.f; // how far from the centre the plan may look for cover, in metres
 inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, unsigned count, unsigned n,
                  float metre, Planned* out) {
@@ -175,9 +194,11 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
             if (std::hypot(out[i].at.x - at.x, out[i].at.y - at.y) < gap * metre) return false;
         return true;
     };
+    const Vec3 across{-facing.y, facing.x, 0};
     const auto forward = [&](Vec3 at) { return (at.x - centre.x) * facing.x + (at.y - centre.y) * facing.y; };
+    const auto sideways = [&](Vec3 at) { return (at.x - centre.x) * across.x + (at.y - centre.y) * across.y; };
     unsigned made = 0;
-    float line = 0;
+    float line = 0; // the foremost cover in use
     while (made < n) {
         const Place* best = nullptr;
         float best_d = 0;
@@ -187,41 +208,67 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
             best = &places[i], best_d = d;
         }
         if (!best) break;
-        line = made ? std::min(line, forward(best->at)) : forward(best->at);
+        line = made ? std::max(line, forward(best->at)) : forward(best->at);
         out[made++] = {{best->at.x, best->at.y, centre.z}, true};
     }
     if (!made) {
         for (unsigned i = 0; i < n; ++i) out[i] = {area_spot(centre, radius, i, n), false};
         return;
     }
-    const Vec3 across{-facing.y, facing.x, 0};
+    // Nobody is placed outside the area: it is the ring the player drew. And nobody in front of a man
+    // in cover, in his line of fire (`lane` to either side); behind the foremost cover is the rule.
+    const unsigned covers = made;
+    const auto masks = [&](Vec3 at) {
+        for (unsigned i = 0; i < covers; ++i)
+            if (forward(at) > forward(out[i].at) && std::fabs(sideways(at) - sideways(out[i].at)) < lane * metre)
+                return true;
+        return false;
+    };
     const unsigned per_row = std::max(1u, static_cast<unsigned>(2 * radius / (abreast * metre)));
-    for (unsigned row = 0; made < n && row < 64; ++row)
+    const bool front = facing.x != 0.f || facing.y != 0.f; // all-round, there is no "behind"
+    for (unsigned row = 0; front && made < n; ++row) {
+        const float back = line - behind * metre * static_cast<float>(row + 1);
+        if (back < -radius) break;
         for (unsigned k = 0; k < per_row && made < n; ++k) {
-            const float back = line - behind * metre * static_cast<float>(row + 1);
             const float side = (static_cast<float>(k) - static_cast<float>(per_row - 1) / 2 + (row % 2 ? .5f : 0.f)) *
                                abreast * metre;
             const Vec3 at{centre.x + facing.x * back + across.x * side, centre.y + facing.y * back + across.y * side,
                           centre.z};
-            if (clear(at, made)) out[made++] = {at, false};
+            if (std::hypot(back, side) <= radius && clear(at, made) && !masks(at)) out[made++] = {at, false};
         }
-    for (unsigned i = made; i < n; ++i) out[i] = {centre, false}; // cannot happen with 64 rows; never leave a hole
+    }
+    // No room left behind the line: the free spots of the even spread, those not in front of a man in
+    // cover first, and in a ring too small for the usual gap, closer together.
+    for (const float apart : {gap, gap / 2, .1f})
+        for (const bool anywhere : {false, true})
+            for (unsigned i = 0; i < n && made < n; ++i) {
+                const Vec3 at = area_spot(centre, radius, i, n);
+                bool free = anywhere || !front || !masks(at);
+                for (unsigned j = 0; free && j < made; ++j)
+                    free = std::hypot(out[j].at.x - at.x, out[j].at.y - at.y) >= apart * metre;
+                if (free) out[made++] = {at, false};
+            }
+    for (unsigned i = made; i < n; ++i) out[i] = {centre, false}; // never leave a hole
 }
 // Who goes where. How well a spot suits a role, higher is better; 0 for a rifleman, who takes what
 // is left. The spot is given in units of the area's radius: `forward` along the facing (-1 rear to
 // 1 front), `side` off that axis (0 to 1), `out` from the centre (0 to 1). With no facing (an
 // all-round defence) only `out` counts: medic and sniper inside, the rest on the edge.
 enum class Role : Byte { rifle, smg, mg, at, sniper, medic };
-inline constexpr Role by_claim[]{Role::medic, Role::sniper, Role::mg, Role::at, Role::smg}; // who picks first
-inline float suits(Role role, bool facing, float forward, float side, float out) {
+// Cover goes to the weapons the position depends on first: `in_cover` outweighs where the spot lies,
+// and the claim runs in that order, so one sandbag is the machine gunner's.
+inline constexpr Role by_claim[]{Role::mg, Role::at, Role::sniper, Role::medic, Role::smg}; // who picks first
+inline constexpr float cover_worth = 4.f; // more than any difference in where a spot lies
+inline float suits(Role role, bool facing, float forward, float side, float out, bool in_cover = false) {
     if (role == Role::rifle) return 0.f;
-    if (!facing) return role == Role::medic || role == Role::sniper ? -out : out;
+    const float cover = in_cover ? cover_worth : 0.f;
+    if (!facing) return cover + (role == Role::medic || role == Role::sniper ? -out : out);
     switch (role) {
-        case Role::medic: return -forward - .25f * side; // rearmost, behind the middle
-        case Role::sniper: return -forward + .25f * side; // back from the front, off to a side: the long view
-        case Role::mg: return .5f * forward - side;       // on the axis, a little forward: the widest arc
-        case Role::at: return side - .25f * std::fabs(forward); // a flank: the side shot
-        default: return forward;                          // submachine gun: closest to the enemy
+        case Role::medic: return cover - forward - .25f * side; // rearmost, behind the middle
+        case Role::sniper: return cover - forward + .25f * side; // back from the front, off to a side: the long view
+        case Role::mg: return cover + .5f * forward - side;       // on the axis, a little forward: the widest arc
+        case Role::at: return cover + side - .25f * std::fabs(forward); // a flank: the side shot
+        default: return cover + forward;                          // submachine gun: closest to the enemy
     }
 }
 // The standing defence. Where a man was lost, nobody is sent within loss_metres for loss_seconds, and
@@ -229,9 +276,11 @@ inline float suits(Role role, bool facing, float forward, float side, float out)
 // man of the defence at a time, only to cover that is free, screened and clear of the loss, and no
 // second look for shift_seconds.
 inline constexpr float loss_metres = 4.f, loss_seconds = 60.f, shift_seconds = 30.f;
-// A man this far from his place for this long was moved by the player or by another behaviour: he
-// leaves the defence. Nothing ever fetches him back.
-inline constexpr float away_metres = 6.f, away_seconds = 20.f;
+// A man this far from his place for this long was taken away by another behaviour (the player's
+// orders end his post at once). Away and idle for away_seconds, he is sent back; still busy after
+// away_most, he leaves the defence.
+inline constexpr float away_metres = 6.f, away_seconds = 20.f, away_most = 600.f;
+inline constexpr unsigned fetch_most = 3;
 inline bool may_shift(bool beside_loss, bool looked_recently, bool another_moving, bool orderable) {
     return beside_loss && !looked_recently && !another_moving && orderable;
 }
@@ -269,7 +318,7 @@ inline bool same_side(Vec3 from, Vec3 a, Vec3 b) {
 }
 inline constexpr float shell_watch = 45.f, duck_seconds = 10.f, shell_quiet = 25.f;
 inline constexpr float armour_close = 60.f, armour_far = 90.f, armour_back = 30.f, armour_quiet = 60.f;
-inline constexpr float refuge_reach = 12.f;
+inline constexpr float refuge_reach = 12.f, danger_fresh = 3.f;
 enum class Refuge : Byte { none, shells, armour };
 // Where to run: away from the danger and away from the enemy, `distance` from `from`.
 inline Vec3 refuge(Vec3 from, Vec3 danger, Vec3 enemy, float distance) {
@@ -299,17 +348,18 @@ struct Post {
     bool cover{};      // his place is a cover place of the plan
     bool in_cover{};   // he was sent with the game's own cover order
     Tick logged{};     // verbose log only: when his whereabouts were last written
-    Tick assigned{};  // when the order gave him this post
     bool fights_armour{}; // an anti-tank man: he stays when armour comes
     s::Vec3 danger{};  // in a refuge: where the armour was that he hid from
     bool prone{};     // the defence put him prone
     bool lifted{};    // the defence took him off Hold Position for the walk to his place (a man posted in the open)
-    bool commanded{}; // the player gave him a command after he was posted
+    bool commanded{}; // the player gave him a command since the marker was placed
     bool needs_hold{}; // he arrived busy: Hold Position is still to be set, once, when he is idle
     bool shifting{}; // this walk takes him away from a place where a man was lost
     Tick looked{};   // when he last looked for a better place; 0 = never
     policy::Refuge refuge{}; // why he left his place for a refuge, while he is going to or in one
     Tick quiet{};            // sheltering: when the danger was last noticed
+    Tick idle{};             // holding, away from his place: since when with nothing to do; 0 = not
+    Byte fetched{};          // how often he was sent back to his place from such an absence
     Tick ducked{};           // when he hit the deck for shells falling near; 0 = he is not down for shells
     Address cover_job{}; // the game's own move-to-cover order while he walks to cover; compared, never read
 };
@@ -322,13 +372,17 @@ inline policy::Role (*role_of)(Address) = nullptr;
 inline Address (*cover_order)(const s::World&, Address actor, s::Vec3 spot, s::Vec3 threat, float radius,
                               bool (*taken)(s::Vec3), s::Vec3& found, bool hiding_ok) = nullptr;
 // Set by the host module: lists the cover places within `radius` metres of `centre`, each judged
-// against `threat`; returns how many (at most `max`). Unset or 0: no cover is known.
-inline unsigned (*survey)(const s::World&, Address actor, s::Vec3 centre, s::Vec3 threat, float radius,
-                          policy::Place* out, unsigned max) = nullptr;
+// against `threat`, or `all_round` against an enemy straight out from the centre (policy::outward);
+// returns how many (at most `max`). Unset or 0: no cover is known.
+inline unsigned (*survey)(const s::World&, Address actor, s::Vec3 centre, s::Vec3 threat, bool all_round,
+                          float radius, policy::Place* out, unsigned max) = nullptr;
 // Set by the host module: hands over, one at a time, the heavy impacts that have landed since last asked.
 inline bool (*next_shell)(s::Vec3& where) = nullptr;
 // Set by the host module: the nearest enemy armoured vehicle this man sees within `radius`.
 inline bool (*armour_seen)(const s::World&, Address actor, float radius, s::Vec3& where) = nullptr;
+// Set by the host module: true while the mod's medic behaviour has work for this man (as the medic or
+// as the man handing him a smoke grenade). The defence does not touch him until it is done.
+inline bool (*on_errand)(Address actor) = nullptr;
 // Set by the host module: true for a man holding an anti-tank weapon. He stays and fights armour.
 inline bool (*fights_armour)(Address actor) = nullptr;
 // The reactions of the standing defence, each switched on its own. Off: the men are placed, put on
@@ -343,6 +397,17 @@ inline void (*crouch)(Address actor) = nullptr;   // up on one knee, behind his 
 
 namespace detail {
 inline constexpr unsigned max_men = 32;
+// A post is made up to half a second of game time after its marker was placed (longer in real time
+// when the game is paused or slowed). The men the player has commanded in between, while a marker
+// lay there that no post has been made for yet: their order came after the marker and stands.
+inline std::array<Address, 128> ordered_since{};
+inline unsigned ordered_count{};
+inline Moment marker_looked{};
+inline bool marker_waiting{};
+inline bool ordered(Address actor) {
+    return std::find(ordered_since.begin(), ordered_since.begin() + ordered_count, actor) !=
+           ordered_since.begin() + ordered_count;
+}
 inline std::array<Post, 64> posts{};
 inline unsigned post_count{};
 
@@ -514,6 +579,11 @@ inline void assign(const s::World& w, Address e) {
     const float yaw = std::atan2(m[1], m[0]);
     const s::Vec3 origin = s::pos(e), dir{std::cos(yaw), std::sin(yaw), 0};
     const float metre = w.length;
+    float spread = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        const auto at = s::pos(men[i]);
+        spread = std::max(spread, std::hypot(at.x - from.x, at.y - from.y));
+    }
     // A click leaves the action's own turn (a quarter turn back); a drag's turn snaps to 10 degrees. So
     // a drag in exactly that one direction reads as a click.
     const float scale = drag_scale(e, yaw);
@@ -521,9 +591,7 @@ inline void assign(const s::World& w, Address e) {
     // The ring the player dragged out is the area (its edge was under the cursor); a click leaves the
     // size to the plan.
     const bool sized = dragged && scale > 0.f;
-    // A ring drawn too small for the men (a short drag meant as a direction) is widened to hold them.
-    const float radius = sized ? std::max({ring_metres * scale * metre, policy::ring_least * metre,
-                                           .5f * policy::area_radius(n, metre)})
+    const float radius = sized ? std::max(ring_metres * scale * metre, policy::ring_floor(n, metre))
                                : policy::area_radius(n, metre);
     // One threat direction for the whole position: where the drag points; for a click, the enemy the
     // men are engaging; with none known, away from where the men are coming from.
@@ -532,9 +600,17 @@ inline void assign(const s::World& w, Address e) {
         return len > metre ? s::Vec3{dx / len, dy / len, 0} : otherwise;
     };
     if (sightings) enemy = {enemy.x / static_cast<float>(sightings), enemy.y / static_cast<float>(sightings), origin.z};
-    const s::Vec3 facing = dragged ? dir : sightings ? towards(origin, enemy, dir) : towards(from, origin, dir);
+    // A click on the ground the men stand on, with no enemy known, has no front: an all-round defence.
+    const bool has_facing =
+        dragged || sightings || policy::has_front(std::hypot(origin.x - from.x, origin.y - from.y), spread, metre);
+    const s::Vec3 facing = dragged      ? dir
+                           : sightings  ? towards(origin, enemy, dir)
+                           : has_facing ? towards(from, origin, dir)
+                                        : s::Vec3{};
     // A drag is the player's word on where the enemy comes from, also when the men are fighting someone.
-    const s::Vec3 threat = sightings && !dragged ? enemy : policy::along(origin, facing, threat_range * metre);
+    // All-round, each place has its own: straight out from the centre.
+    const s::Vec3 threat =
+        sightings && !dragged ? enemy : policy::along(origin, has_facing ? facing : dir, threat_range * metre);
     // The plan: cover first. For a click it looks further out, step by step, while men are left without
     // cover, and keeps a wider search only when it gives more men cover. A dragged ring is kept as drawn.
     static std::array<policy::Place, 192> places;
@@ -552,7 +628,7 @@ inline void assign(const s::World& w, Address e) {
     for (const float wider : {1.f, 1.5f, 2.f, 3.f}) {
         const float out = std::min(radius * wider, std::max(radius, policy::reach_most * metre));
         const unsigned seen = survey && s::live_runtime(w)
-                                  ? survey(w, scout, origin, threat, out / metre, places.data(),
+                                  ? survey(w, scout, origin, threat, !has_facing, out / metre, places.data(),
                                            static_cast<unsigned>(places.size()))
                                   : 0;
         policy::plan(origin, out, facing, places.data(), seen, n, metre, wider_plan.data());
@@ -576,19 +652,21 @@ inline void assign(const s::World& w, Address e) {
         post.cover = planned[spot].cover;
         post.centre = origin;
         post.radius = reach;
-        post.threat = threat;
+        post.threat = has_facing ? threat : policy::outward(origin, post.spot, threat_range * metre, threat);
         post.fights_armour = roles[man] == Role::at;
-        post.since = post.assigned = w.now;
+        post.since = w.now;
+        // Placing the marker gives the men no command (measured in game). One that reached him after
+        // the marker was placed is the player's later word, and stands.
+        post.commanded = ordered(men[man]);
         covers += post.cover;
         ++stat_posts;
         static constexpr const char* names[]{"rifle", "smg", "mg", "at", "sniper", "medic"};
-        log::write(log::Level::verbose, "DEFEND-ROLE man=%u %s %s spot=(%.0f %.0f)", read<unsigned>(men[man], 0xC0),
-                   names[static_cast<unsigned>(roles[man])], post.cover ? "cover" : "open",
-                   static_cast<double>(post.spot.x), static_cast<double>(post.spot.y));
+        log::write(log::Level::verbose, "DEFEND-ROLE man=%u %s %s spot=(%.0f %.0f) ordered_since=%u",
+                   read<unsigned>(men[man], 0xC0), names[static_cast<unsigned>(roles[man])],
+                   post.cover ? "cover" : "open", static_cast<double>(post.spot.x), static_cast<double>(post.spot.y),
+                   post.commanded ? 1u : 0u);
     };
-    // The specialists pick first, each the free position that suits him best. A click on the spot the
-    // men stand on, with no enemy known, has no front: they are placed all-round.
-    const bool has_facing = dragged || sightings || std::hypot(origin.x - from.x, origin.y - from.y) > metre;
+    // The specialists pick first, each the free position that suits him best.
     for (const Role role : policy::by_claim)
         for (unsigned k = 0; k < n; ++k) {
             if (roles[k] != role) continue;
@@ -596,9 +674,10 @@ inline void assign(const s::World& w, Address e) {
             float best_score = 0;
             for (unsigned i = 0; i < n; ++i) {
                 if (used[i]) continue;
-                const float dx = (planned[i].at.x - origin.x) / radius, dy = (planned[i].at.y - origin.y) / radius;
+                const float dx = (planned[i].at.x - origin.x) / reach, dy = (planned[i].at.y - origin.y) / reach;
                 const float score = policy::suits(role, has_facing, dx * facing.x + dy * facing.y,
-                                                  std::fabs(dx * facing.y - dy * facing.x), std::hypot(dx, dy));
+                                                  std::fabs(dx * facing.y - dy * facing.x), std::hypot(dx, dy),
+                                                  planned[i].cover);
                 if (best == n || score > best_score) best = i, best_score = score;
             }
             if (best != n) post_at(k, best);
@@ -618,7 +697,7 @@ inline void assign(const s::World& w, Address e) {
     log::write(log::Level::verbose,
                "DEFEND-ASSIGN %s scale=%.2f men=%u radius=%.1f metre=%.2f centre=(%.0f %.0f) facing=(%.2f %.2f) "
                "threat=(%.0f %.0f) places=%u cover=%u open=%u enemy_seen_by=%u",
-               sized ? "sized" : dragged ? "dragged" : "clicked", static_cast<double>(scale), n, static_cast<double>(reach), static_cast<double>(metre),
+               sized ? "sized" : dragged ? "dragged" : has_facing ? "clicked" : "all-round", static_cast<double>(scale), n, static_cast<double>(reach), static_cast<double>(metre),
                static_cast<double>(origin.x), static_cast<double>(origin.y), static_cast<double>(facing.x),
                static_cast<double>(facing.y), static_cast<double>(threat.x), static_cast<double>(threat.y), found,
                covers, n - covers, sightings);
@@ -658,6 +737,9 @@ inline void reset() {
     detail::losses = {};
     detail::next_loss = 0;
     detail::last_sweep = detail::last_listen = 0;
+    detail::ordered_count = 0;
+    detail::marker_waiting = false;
+    detail::marker_looked = {};
     stat_markers_seen = 0;
 }
 // Finds markers not seen before and passes each to `found`. Scans at most twice a second of game time.
@@ -677,6 +759,8 @@ template <class Found> inline void scan(const s::World& w, Found found) {
         found(e);
     });
     d::primed = true;
+    d::ordered_count = 0; // every marker has its posts now
+    d::marker_waiting = false;
 }
 // Call from the serial actor callback, for every actor.
 // For the game's idle regroup (see tactical_infantry::follower): a man holding a post, or sheltering
@@ -689,12 +773,31 @@ inline bool keeps_place(Address actor) {
 // A command of the player's reached the man (tactical_infantry::commanded): his post ends at his next
 // tick, and from this moment he follows his squad again.
 inline void on_command(Address actor) {
-    if (auto* p = detail::post_of(actor)) p->commanded = true;
+    namespace d = detail;
+    if (auto* p = d::post_of(actor)) p->commanded = true;
+    // Is a marker lying there that the next look will make posts for? Looked up once for all the men
+    // of one command (they come in the same instant).
+    if (const auto now = Clock::now(); now - d::marker_looked > std::chrono::milliseconds(20)) {
+        d::marker_looked = now;
+        d::marker_waiting = false;
+        s::World w{};
+        if (d::primed && auto_smoke::world(s::base, w) && s::entity_scene(w) == d::scene)
+            s::entities(w, [&](Address e) {
+                d::marker_waiting = d::marker_waiting || (is_marker(s::native_string(e + 0xF0)) && !d::is_known(e));
+            });
+    }
+    if (d::marker_waiting && d::ordered_count < d::ordered_since.size() && !d::ordered(actor))
+        d::ordered_since[d::ordered_count++] = actor;
 }
 inline void tick(const s::World& w, Address actor) {
     namespace d = detail;
     scan(w, [&](Address e) {
         if (log::enabled(log::Level::verbose)) d::report(w, e);
+        // Single-player only: on a multiplayer host nothing tells whose marker this is.
+        if (runtime::is_host_emit(s::base)) {
+            log::write(log::Level::summary, "Defend position: ignored, it works in single-player only");
+            return;
+        }
         d::assign(w, e);
     });
     if (!d::post_count) return;
@@ -804,15 +907,19 @@ inline void tick(const s::World& w, Address actor) {
             return take_refuge(policy::Refuge::armour, tank, policy::armour_back, "armour close, getting out of sight");
         return false;
     };
-    // The player's order comes first. Only the command that placed the marker itself is let pass (it
-    // may be delivered just after the marker is seen).
-    if (p->commanded && w.now - p->assigned > w.duration(.3f)) {
+    // The player's order comes first.
+    if (p->commanded) {
         // He goes as he would have without the defence: on his feet, not crawling.
         if (p->prone && stand_up && s::live_runtime(w) && ours()) stand_up(actor);
         release("released: the player gave an order");
         return;
     }
-    p->commanded = false;
+    // A man the player takes under direct control is the player's from then on.
+    if (const Address chassis = s::live_runtime(w) ? read<Address>(actor, 0xde0) : 0;
+        chassis && read<int>(chassis, 0x18)) {
+        release("released: under direct control");
+        return;
+    }
     switch (p->state) {
     case Post::State::pending:
         if (s::free_slot(actor) && ours()) {
@@ -894,12 +1001,32 @@ inline void tick(const s::World& w, Address actor) {
         // `since` is when he was last seen at his place.
         if (d::near_xy(at, p->goal, policy::away_metres * w.length)) {
             p->since = w.now;
+            p->idle = 0;
         } else {
             if (log::enabled(log::Level::verbose) && w.now - p->logged > w.duration(.3f)) {
                 p->logged = w.now;
                 note("away");
             }
-            if (w.now - p->since > w.duration(policy::away_seconds)) release("left the position");
+            // No order of the player's took him away (that ends the post at once): the mod's or the
+            // game's own behaviour did, like a medic gone to a wounded man. That work is left alone to
+            // its end (the medic's smoke, his wait for it, the treatment, his own way back); only a man
+            // who is then still away and idle is sent back.
+            // `idle`: since when he has been away with nothing to do.
+            if (on_errand && on_errand(actor)) {
+                p->since = w.now;
+                p->idle = 0;
+            } else if (!s::free_slot(actor) || !ours()) {
+                p->idle = 0;
+                if (w.now - p->since > w.duration(policy::away_most)) release("left the position");
+            } else if (!p->idle) {
+                p->idle = w.now;
+            } else if (w.now - p->idle > w.duration(policy::away_seconds)) {
+                // Something keeps taking him away: after fetch_most walks back he is let go.
+                if (p->fetched++ < policy::fetch_most)
+                    again("away and idle, back to his place");
+                else
+                    release("left the position");
+            }
             break;
         }
         if (log::enabled(log::Level::verbose) && w.now - p->logged > w.duration(5.f)) {
@@ -988,9 +1115,10 @@ inline void tick(const s::World& w, Address actor) {
         s::Vec3 centre{};
         float nearest = 0;
         const bool shells = p->refuge == policy::Refuge::shells;
-        // Still dangerous back at his place?
-        if (shells ? d::recent(d::impacts, w, p->spot, policy::shell_watch * L, policy::shell_quiet, centre, nearest) != 0
-                   : d::recent(d::armour, w, p->spot, policy::armour_far * L, policy::armour_quiet, centre, nearest) != 0)
+        // Still dangerous back at his place? Asked of the last few seconds only: the quiet time itself
+        // is counted below, once.
+        if (shells ? d::recent(d::impacts, w, p->spot, policy::shell_watch * L, policy::danger_fresh, centre, nearest) != 0
+                   : d::recent(d::armour, w, p->spot, policy::armour_far * L, policy::danger_fresh, centre, nearest) != 0)
             p->quiet = w.now;
         // Shells following him here: on again, but not at every bang.
         if (w.now - p->looked > w.duration(6.f) && flee()) {

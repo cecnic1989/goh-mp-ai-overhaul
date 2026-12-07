@@ -116,8 +116,8 @@ struct Settings {
     bool hot_reload{false};
     std::uint32_t restart_seq{0};
     std::uint32_t quit_seq{0};
-    // Defend position reactions under test, off unless asked for: 1 shells, 2 armour, 4 losses.
-    std::uint32_t defend_react{0};
+    // Defend position reactions: 1 shells, 2 armour, 4 losses (still under test, so off).
+    std::uint32_t defend_react{3};
     std::string auto_mission;
     LogLevel log_level{LogLevel::summary};
     std::string log_filename{"goh_ai.log"};

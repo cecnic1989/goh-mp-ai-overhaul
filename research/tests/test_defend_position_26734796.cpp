@@ -190,9 +190,44 @@ int main() {
             for (unsigned i = 0; i < 6; ++i)
                 assert(!out[i].cover && std::hypot(out[i].at.x, out[i].at.y) < 120.f);
         }
+        { // a ring too small for rows behind the cover: the men still lie inside it, nobody on another
+            const p::Vec3 centre{0, 0, 0}, north{0, 1.f, 0};
+            const p::Place bag{{0, -80.f, 0}, 5, true}; // cover at the rear edge: no room behind it
+            std::array<p::Planned, 8> out{};
+            const float ring = p::ring_floor(8, 20.f);
+            assert(near_value(ring, 5.f * 20.f)); // eight men: the ring a click shows
+            assert(near_value(p::ring_floor(16, 20.f), std::sqrt(16 * 7.f / 3.14159265f) * 20.f));
+            p::plan(centre, ring, north, &bag, 1, 8, 20.f, out.data());
+            assert(out[0].cover);
+            for (unsigned i = 0; i < 8; ++i) {
+                assert(std::hypot(out[i].at.x, out[i].at.y) <= ring + .01f);
+                for (unsigned j = i + 1; j < 8; ++j)
+                    assert(std::hypot(out[i].at.x - out[j].at.x, out[i].at.y - out[j].at.y) >= 20.f - .01f);
+            }
+            // all-round (no facing): cover, then the even spread, everybody inside
+            p::plan(centre, 120.f, {}, &bag, 1, 6, 20.f, out.data());
+            for (unsigned i = 0; i < 6; ++i) {
+                assert(out[i].cover == (i == 0) && std::hypot(out[i].at.x, out[i].at.y) <= 120.01f);
+                for (unsigned j = i + 1; j < 6; ++j)
+                    assert(std::hypot(out[i].at.x - out[j].at.x, out[i].at.y - out[j].at.y) >= 2.f * 20.f - .01f);
+            }
+        }
+        // a click among the men has no front; one beyond them has
+        assert(!p::has_front(40.f, 30.f, 20.f) && !p::has_front(100.f, 150.f, 20.f) && p::has_front(100.f, 30.f, 20.f));
+        { // all-round, a place is judged against an enemy straight out from the centre through it
+            const auto t = p::outward({0, 0, 1.f}, {0, 50.f, 1.f}, 1200.f, {});
+            assert(near_value(t.x, 0.f) && near_value(t.y, 1250.f));
+            assert(near_value(p::outward({0, 0, 0}, {0, 0, 0}, 1200.f, {7.f, 8.f, 0}).x, 7.f));
+        }
         // roles, facing an enemy: submachine gun forward, medic and sniper back, machine gun on the
         // axis, anti-tank on a flank; a rifleman has no preference
         using R = p::Role;
+        // cover outweighs where a spot lies, for every specialist; the machine gunner claims first
+        for (const R role : p::by_claim)
+            assert(p::suits(role, true, -1.f, 1.f, 1.f, true) > p::suits(role, true, 1.f, 0, 0, false) &&
+                   p::suits(role, true, 1.f, 0, 0, true) > p::suits(role, true, -1.f, 1.f, 1.f, false) &&
+                   p::suits(role, false, 0, 0, 0, true) > p::suits(role, false, 0, 0, 1.f, false));
+        assert(p::by_claim[0] == R::mg && p::suits(R::rifle, true, 0, 0, 0, true) == 0.f);
         assert(p::suits(R::smg, true, .8f, 0, .8f) > p::suits(R::smg, true, -.8f, 0, .8f));
         assert(p::suits(R::medic, true, -.8f, 0, .8f) > p::suits(R::medic, true, .2f, 0, .2f));
         assert(p::suits(R::sniper, true, -.6f, .5f, .8f) > p::suits(R::sniper, true, .6f, .5f, .8f));

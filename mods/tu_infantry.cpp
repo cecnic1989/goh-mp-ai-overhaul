@@ -101,13 +101,19 @@ void on_hooks_enabled(runtime::Address base) {
     };
     defend_position::cover_order = tactical_infantry::defend_cover_order;
     defend_position::survey = [](const ai_support::World& w, runtime::Address actor, ai_support::Vec3 centre,
-                                 ai_support::Vec3 threat, float radius, defend_position::policy::Place* out,
-                                 unsigned max) {
+                                 ai_support::Vec3 threat, bool all_round, float radius,
+                                 defend_position::policy::Place* out, unsigned max) {
         unsigned n = 0;
         tactical_infantry::defend_places(
             w, actor, centre, radius, [&](const auto& d, auto at, bool hiding_outdoors) {
                 // Only what the plan can use is kept: in a town the unusable places would fill the list.
-                if (n == max || hiding_outdoors || !tactical_infantry::defend_screened(d, threat)) return;
+                if (n == max || hiding_outdoors) return;
+                const ai_support::Vec3 here{at.x, at.y, centre.z};
+                const auto against =
+                    all_round ? defend_position::policy::outward(centre, here,
+                                                                 defend_position::threat_range * w.length, threat)
+                              : threat;
+                if (!tactical_infantry::defend_screened(d, against)) return;
                 out[n++] = {{at.x, at.y, centre.z}, runtime::read<int>(d.ptr(), 0), true};
             });
         return n;
@@ -121,6 +127,12 @@ void on_hooks_enabled(runtime::Address base) {
     tactical_infantry::detail::on_command = defend_position::on_command;
     defend_position::armour_seen = tactical_infantry::defend_armour_seen;
     defend_position::fights_armour = close_grenade::holds_ranged_at;
+    // The mod's errands: the medic's work, a resupply trip, ammunition or a bandage carried to a
+    // squadmate, scavenging, manning a gun.
+    defend_position::on_errand = [](runtime::Address a) -> bool {
+        return auto_medic::occupied(a) || auto_resupply::occupied(a) || squad_logistics::occupied(a) ||
+               scavenge::detail::occupied(a) || recrew_weapons::detail::occupied(a);
+    };
     // 0 standing, 1 prone. Left alone when the chassis is not his own, or he is in that posture, on
     // his way to it or between postures (3) already: the same care hit_the_dirt takes with this setter.
     static constexpr auto posture = [](runtime::Address actor, int to) {
@@ -210,7 +222,7 @@ void with_actor_quant(runtime::Address actor, ActorQuantNextFn next, void* ctx) 
     };
     if (!present()) return;
     if (config::active().modules.defend_position) {
-        // The reactions are switched on for tests only, by [testing] defend_react in the INI.
+        // Shells and armour are on; [testing] defend_react in the INI chooses others for a test.
         const auto react = config::active().defend_react;
         defend_position::react_shells = react & 1;
         defend_position::react_armour = react & 2;
