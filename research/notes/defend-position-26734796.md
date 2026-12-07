@@ -79,8 +79,9 @@ cover to a crouch, posture 2; a man in the open stays prone); enemy armour withi
 weapon: out of its sight; a man lost beside him: ask for a better place; else stay. Nobody runs while
 shells fall.
 - Shells and armour are ON by default (owner, 2026-12-07); `[testing] defend_react` in the INI chooses
-  others for a test (bits: 1 shells, 2 armour, 4 losses, 8 foxholes, 16 medic tent; default 27; read
-  live). Losses is untested and off.
+  others for a test (bits: 1 shells, 2 armour, 4 losses, 8 foxholes, 16 medic tent; default 11: the
+  tent is off by the owner's decision of 2026-12-07, it spends a kit on every Defend order, the mod
+  chooses the spot, and its use as a supply point is unproven; read live). Losses is untested and off.
 - Heavy impacts come from hit_the_dirt's queue (`next_shell`): signal type 5, radius 200 for a 105 mm
   round, published outside the serial section. The queue stamps each with the wall clock, drops its
   oldest when full, and hands out only impacts of the last second; the defence collects them twice a
