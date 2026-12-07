@@ -155,9 +155,9 @@ int main() {
             assert(n == 1 || nearest > 100.f / std::sqrt(static_cast<float>(n))); // nobody on top of another
         }
         assert(!near_value(p::area_spot(start, 100.f, 1, 4, 1.2f).x, p::area_spot(start, 100.f, 1, 4).x));
-        // the area: the 5 m ring shown, or 14 square metres a man
+        // the area: the 5 m ring shown, or `room` square metres a man
         assert(near_value(p::area_radius(2, 20.f), 100.f));
-        assert(near_value(p::area_radius(16, 20.f), std::sqrt(16 * 14.f / 3.14159265f) * 20.f));
+        assert(near_value(p::area_radius(16, 20.f), std::sqrt(16 * p::room / 3.14159265f) * 20.f));
         { // the plan: cover first, only its shielded side, the rest of the men behind the cover line
             const p::Vec3 centre{0, 0, 3.f}, north{0, 1.f, 0}; // the threat is to the north (+y)
             // a sandbag row along y = 40: its south face shields, its north face does not
@@ -176,11 +176,21 @@ int main() {
                 if (out[i].cover)
                     assert(out[i].at.y == 30.f && std::fabs(out[i].at.x) <= 80.f); // the shielded face, in the area
                 else
-                    assert(out[i].at.y <= 30.f - 2.5f * 20.f + .01f); // in the open: behind the cover line
+                    assert(out[i].at.y <= 30.f - p::behind * p::close_rows * 20.f + .01f); // in the open: behind the cover line
                 for (unsigned j = i + 1; j < 12; ++j) // nobody on top of another
                     assert(std::hypot(out[i].at.x - out[j].at.x, out[i].at.y - out[j].at.y) >= 2.f * 20.f - .01f);
             }
             assert(in_cover == 5); // places 20 units apart, men 40 apart: every second place
+            { // room enough (a 12 m ring): the men in the open lie 5 m from one another, 3 m from cover
+                std::array<p::Planned, 12> wide{};
+                p::plan(centre, 240.f, north, places.data(), static_cast<unsigned>(places.size()), 12, 20.f, wide.data());
+                for (unsigned i = 0; i < 12; ++i)
+                    for (unsigned j = i + 1; j < 12; ++j) {
+                        const float apart = std::hypot(wide[i].at.x - wide[j].at.x, wide[i].at.y - wide[j].at.y);
+                        if (!wide[i].cover && !wide[j].cover) assert(apart >= p::open_gap * 20.f - .01f);
+                        if (wide[i].cover != wide[j].cover) assert(apart >= p::cover_gap * 20.f - .01f);
+                    }
+            }
             // one or two men: the cover nearest the centre
             p::plan(centre, 120.f, north, places.data(), static_cast<unsigned>(places.size()), 2, 20.f, out.data());
             assert(out[0].cover && out[1].cover && out[0].at.x == 0.f && std::fabs(out[1].at.x) == 40.f);
@@ -195,8 +205,8 @@ int main() {
             const p::Place bag{{0, -80.f, 0}, 5, true}; // cover at the rear edge: no room behind it
             std::array<p::Planned, 8> out{};
             const float ring = p::ring_floor(8, 20.f);
-            assert(near_value(ring, 5.f * 20.f)); // eight men: the ring a click shows
-            assert(near_value(p::ring_floor(16, 20.f), std::sqrt(16 * 7.f / 3.14159265f) * 20.f));
+            assert(near_value(p::ring_floor(7, 20.f), 5.f * 20.f)); // up to seven men: the ring a click shows
+            assert(near_value(p::ring_floor(16, 20.f), std::sqrt(16 * p::packed / 3.14159265f) * 20.f));
             p::plan(centre, ring, north, &bag, 1, 8, 20.f, out.data());
             assert(out[0].cover);
             for (unsigned i = 0; i < 8; ++i) {

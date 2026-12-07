@@ -244,6 +244,13 @@ Nothing below was run in game. Helper: `local-work/re/rt.py` (RTTI name to vtabl
   more. Not checked: which sandbox men carry `tent_kit` or `foxhole` items, and whether
   auto_resupply already treats a `medic_rally` as a source.
 
+- Spacing (owner, 2026-12-07: the foxholes stood too close): men in the open are planned 5 m from one
+  another (`open_gap`, the game's own foxhole spacing; rows 5 m abreast, 4.5 m deep, staggered) and
+  2.5 m from a man in cover. One row spacing is chosen per plan: full, 80 % or 60 % (`close_rows`),
+  the widest at which all the men fit behind the cover line. A click gives 28 m2 a man (`room`), a
+  dragged ring is kept down to 11 m2 a man (`packed`). In game: 8 men on open ground at `room` 22 lay
+  4.1 to 4.7 m apart (hence 28, not rerun), five dug in; sandbag ring 7 men PASS.
+
 ## History and findings (older sections, kept for the addresses and measurements)
 
 ## Input: the marker entity (as first built, two buttons)
