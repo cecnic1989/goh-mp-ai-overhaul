@@ -119,6 +119,13 @@ int main() {
             // armour: only a man who cannot fight it breaks its line of sight
             assert(p::decide({.armour_close = true}) == A::break_sight);
             assert(p::decide({.armour_close = true, .fights_armour = true}) == A::stay);
+            // nor a man whose cover stands between him and it
+            assert(p::decide({.armour_close = true, .shielded = true}) == A::stay);
+            assert(p::decide({.armour_close = true, .shielded = true, .beside_loss = true}) == A::ask_squad);
+            // "between": within about 60 degrees of the side his cover faces
+            assert(p::same_side({0, 0, 0}, {100, 10, 0}, {50, 0, 0}) && p::same_side({0, 0, 0}, {50, 50, 0}, {50, 0, 0}));
+            assert(!p::same_side({0, 0, 0}, {0, 100, 0}, {50, 0, 0}) && !p::same_side({0, 0, 0}, {-80, 0, 0}, {50, 0, 0}));
+            assert(!p::same_side({0, 0, 0}, {0, 0, 0}, {50, 0, 0}));
             // a loss beside him: the squad is asked, armour comes first
             assert(p::decide({.beside_loss = true}) == A::ask_squad);
             assert(p::decide({.armour_close = true, .beside_loss = true}) == A::break_sight);

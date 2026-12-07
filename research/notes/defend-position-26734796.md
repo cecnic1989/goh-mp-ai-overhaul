@@ -95,8 +95,20 @@ shells fall.
   man who forgot to get up (letting the defence raise him regardless changed nothing). The scenario's
   last six rounds fall within 10 m of the bags, so the men at the bags are the ones knocked down.
 
+- Armour (tank test 2026-12-07, `DT_REACT=2 launch t2 sandbox tank bags 90 imp`: a T-34 drives up to
+  40 m, 10 m and through the sandbag position). First version (everyone without an anti-tank weapon in
+  hand goes 30 m back): all 8 men, the anti-tank man included, ran into the open field as the tank
+  came within 60 m, and again when it followed. Now: an anti-tank man (by role) stays; a man whose
+  cover was chosen against the side the armour is on (within about 60 degrees, `policy::same_side`)
+  stays; anyone else moves only to cover that shields from the armour within 15 m of where he is, and
+  with none lies down where he is. In his refuge he moves on only when the armour has come round to
+  another side. Test: the 6 men at the bags stayed, the medic in the open went to the bags, two men
+  changed sides of their bags after the tank had driven through; 1 man lost. The original mod smokes
+  the position against the tank, so screenshots show little: read the log.
+
 ### Not done yet
-- Armour and loss reactions are wired to the decision function but untested with it; squad re-plan.
+- The loss reaction is wired to the decision function but untested with it; squad re-plan.
+- Return from a refuge when the armour has gone (60 s quiet) has not been seen in a test yet.
 - A man in cover sometimes shifts a few metres on his own (seen: one anti-tank man, 3 m after 37 s).
 - A medic or a man on a mod errand when the order is given is released and not posted again.
 - "Good view point" in the choice of places; upstairs windows.

@@ -242,22 +242,31 @@ struct Senses {
     bool down{};          // he is down for shells already
     bool armour_close{};  // an enemy armoured vehicle seen within armour_close
     bool fights_armour{}; // he carries an anti-tank weapon
+    bool shielded{};      // his cover stands between him and that armour
     bool beside_loss{};   // a man of the defence fell close to his place lately
 };
 enum class Act : Byte { stay, hit_deck, get_up, break_sight, ask_squad };
 // Shells: he hits the deck and stays where he is (most of a barrage misses, and a running man is the
 // easier victim; owner: "we don't want everyone to abandon positions"), and gets up when it is over.
-// Armour close and nothing to fight it with: out of its sight. A man lost beside him: his place may
+// Armour close, nothing to fight it with and no cover between them: out of its sight. A man lost beside him: his place may
 // have become bad, the squad is asked for a better one. Nothing of that: he stays.
 inline Act decide(const Senses& s) {
     if (s.shells) return s.down ? Act::stay : Act::hit_deck;
     if (s.down) return Act::get_up;
-    if (s.armour_close && !s.fights_armour) return Act::break_sight;
+    if (s.armour_close && !s.fights_armour && !s.shielded) return Act::break_sight;
     if (s.beside_loss) return Act::ask_squad;
     return Act::stay;
 }
-// Armour: a man without an anti-tank weapon goes armour_back metres back, out of its sight, and
-// returns when it has been quiet for armour_quiet.
+// Armour: a man without an anti-tank weapon whose cover does not shield him from it moves to cover
+// that does, within armour_reach of where he is, and returns when it has been quiet for armour_quiet.
+// With no such cover he lies down where he is: a man running across open ground is the easier target.
+// "Shields": the armour is within about 60 degrees of the side his cover was chosen against.
+inline constexpr float armour_reach = 15.f;
+inline bool same_side(Vec3 from, Vec3 a, Vec3 b) {
+    const float ax = a.x - from.x, ay = a.y - from.y, bx = b.x - from.x, by = b.y - from.y;
+    const float la = std::hypot(ax, ay), lb = std::hypot(bx, by);
+    return la > 1e-3f && lb > 1e-3f && (ax * bx + ay * by) / (la * lb) > .5f;
+}
 inline constexpr float shell_watch = 45.f, duck_seconds = 10.f, shell_quiet = 25.f;
 inline constexpr float armour_close = 60.f, armour_far = 90.f, armour_back = 30.f, armour_quiet = 60.f;
 inline constexpr float refuge_reach = 12.f;
@@ -291,6 +300,8 @@ struct Post {
     bool in_cover{};   // he was sent with the game's own cover order
     Tick logged{};     // verbose log only: when his whereabouts were last written
     Tick assigned{};  // when the order gave him this post
+    bool fights_armour{}; // an anti-tank man: he stays when armour comes
+    s::Vec3 danger{};  // in a refuge: where the armour was that he hid from
     bool prone{};     // the defence put him prone
     bool lifted{};    // the defence took him off Hold Position for the walk to his place (a man posted in the open)
     bool commanded{}; // the player gave him a command after he was posted
@@ -566,6 +577,7 @@ inline void assign(const s::World& w, Address e) {
         post.centre = origin;
         post.radius = reach;
         post.threat = threat;
+        post.fights_armour = roles[man] == Role::at;
         post.since = post.assigned = w.now;
         covers += post.cover;
         ++stat_posts;
@@ -755,34 +767,40 @@ inline void tick(const s::World& w, Address actor) {
     // Leaves his place for a refuge `distance` metres off, in cover if there is any.
     const auto take_refuge = [&](policy::Refuge why, s::Vec3 danger, float distance, const char* what) {
         if (!s::free_slot(actor) || !ours()) return false;
-        if (s::live_runtime(w) && mode() == 1) set_mode(0);
-        const s::Vec3 target = policy::refuge(at, danger, p->threat, distance * L);
+        const bool armour = why == policy::Refuge::armour;
+        // From armour: only to cover that shields from it, close by. Otherwise `distance` away.
+        const s::Vec3 target = armour ? at : policy::refuge(at, danger, p->threat, distance * L);
         s::Vec3 found{};
         d::claimant = p;
         d::claim_radius = 1.2f * L;
-        p->cover_job = cover_order && s::live_runtime(w)
-                           ? cover_order(w, actor, target, danger, policy::refuge_reach, d::taken, found,
-                                         why == policy::Refuge::armour)
-                           : 0;
-        if (p->cover_job) {
-            s::attach(actor, p->cover_job);
+        const Address job = cover_order && s::live_runtime(w)
+                                ? cover_order(w, actor, target, danger, armour ? policy::armour_reach : policy::refuge_reach,
+                                              d::taken, found, armour)
+                                : 0;
+        if (!job && armour) return false;
+        // Hold Position has an anchor he would walk back to: lifted only now that he has somewhere to go.
+        if (s::live_runtime(w) && mode() == 1) set_mode(0);
+        if (job) {
+            s::attach(actor, p->cover_job = job);
             p->goal = found;
         } else if (s::move(actor, target, d::permit, p->order)) {
+            p->cover_job = 0;
             p->goal = target;
         } else {
             return false;
         }
         p->refuge = why;
+        p->danger = danger;
         p->shifting = false;
         ++stat_refuges;
         walking(what);
         return true;
     };
-    // Shells falling on him, or armour close: true when he set off for a refuge.
     const auto flee = [&] {
         s::Vec3 tank{};
-        if (react_armour && armour_seen && !(fights_armour && fights_armour(actor)) &&
-            armour_seen(w, actor, policy::armour_close * L, tank))
+        // In his refuge: on again only when the armour has come round to another side of it.
+        if (react_armour && !p->fights_armour && armour_seen && armour_seen(w, actor, policy::armour_close * L, tank) &&
+            !(p->refuge == policy::Refuge::armour && policy::same_side(at, tank, p->danger)))
             return take_refuge(policy::Refuge::armour, tank, policy::armour_back, "armour close, getting out of sight");
         return false;
     };
@@ -900,12 +918,18 @@ inline void tick(const s::World& w, Address actor) {
             sense.shells = d::recent(d::impacts, w, p->goal, policy::shell_watch * L, policy::duck_seconds, centre, nearest);
         sense.down = p->ducked != 0;
         sense.armour_close = react_armour && armour_seen && armour_seen(w, actor, policy::armour_close * L, tank);
-        sense.fights_armour = fights_armour && fights_armour(actor);
+        sense.fights_armour = p->fights_armour || (fights_armour && fights_armour(actor));
+        sense.shielded = p->in_cover && policy::same_side(p->goal, tank, p->threat);
         sense.beside_loss = react_losses && d::lost_near(p->goal);
         auto act = policy::decide(sense);
-        // No way out of the armour's sight: the next thing he would do without it.
+        // No cover from the armour within reach: down where he is, and the next thing he would do.
         if (act == policy::Act::break_sight &&
             !take_refuge(policy::Refuge::armour, tank, policy::armour_back, "armour close, getting out of sight")) {
+            if (!p->prone && go_prone && s::live_runtime(w) && ours() && s::free_slot(actor)) {
+                p->prone = true;
+                go_prone(actor);
+                note("armour close, no cover from it: down"); // and he stays down, like any man in the open
+            }
             sense.armour_close = false;
             act = policy::decide(sense);
         }
