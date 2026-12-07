@@ -355,6 +355,33 @@ The test camera: the sandbox starts looking at about (0 0) and synthetic input d
 stock-style scenario cut 3 s in, after which HUD and control are back; a cut in the first frame
 leaves the HUD hidden.
 
+### Other stock maps (2026-12-07)
+`defend_threat.py ... village` and `... wood` lay another stock map over the mission's own, the way
+the E2E arena does (map files from multi.pak next to 0.mi; only maps with a 5-unit height grid pass
+the stock check, several have a 10-unit one). Twelve men, order dragged to face north, ring 15.9 m.
+
+- Village (1v1_fall_gelb_sum, centre (-950 1680), a yard between a house, a barn and row houses):
+  68 cover places found, all twelve men in cover, nobody in the open, so no spot was asked for its
+  view. Places lie along the walls and fences and inside the buildings (three men 7 to 8 units above
+  the ground, the roofs hidden); the furthest is 15 m from the centre. All held their places for
+  100 s. One foxhole was dug.
+- Wood (2v2_marvie_ridge, centre (760 1000), about 28 pines within 16 m, ground rising to the east):
+  32 cover places, five men in cover, seven in the open, six foxholes. 31 spots asked: 27 scored 1
+  of 3, two scored 0, two scored 2. The two that see were both used; the other five men in the open
+  count as blind and were spread by spacing alone. Whether trees or the ground further north block
+  the 80 m and 120 m lines was not separated. One man in cover held 2.6 m from the place logged for
+  him.
+- No crash, no man left without a place on either map.
+
+A box selection of the two 8-man test squads holds twelve men, not sixteen: a plain move order moves
+twelve and leaves the same four (the second row of the second squad) standing, with no Defend order
+involved. The marker's placers are then those twelve (`placer_men=12`); each squad selected alone
+gives eight. Where the limit comes from was not looked for. `0x91B190(brain)` is: user-controlled
+and bit 17 of `actor+0xDB4` set; `0x91B1C0` asks the same bit of the group's `+0xA8` actor.
+
+On the multiplayer maps the minimap is larger: a selection box that starts at screen (100 150)
+starts on it and selects nothing.
+
 ## History and findings (older sections, kept for the addresses and measurements)
 
 ## Input: the marker entity (as first built, two buttons)
