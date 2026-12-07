@@ -189,9 +189,33 @@ Nothing below was run in game. Helper: `local-work/re/rt.py` (RTTI name to vtabl
   `0xB7F4A0(action*, params*, flagbyte*)`. Params are 0xA8 bytes (ctor `0x7A7050`): `+0` type
   (0 point, 2 entity), `+4` and `+0x10` vec3 (install yaw = atan2 between them), `+0x20` entity ref,
   `+0x30` filename. Each instruction is a class (`install`: execute `0xB806A0`).
-- Verdict: feasible with more work. A bare custom order would probably skip cost and the
-  fortifications check (free foxholes: not wanted) and is unverified outside its sequence parent; the
-  honest way is the stock sequence, which needs the plan constructor mapped.
+- Second pass (static, same day), the stock path for one actor:
+  - Apply `0x1B7200(action, std::vector<actor*>* sel, params*, u8* flags)`. A one-actor vector whose
+    brain passes `0x91B2E0` (squad leader test) is expanded to the whole group, and actors are sorted
+    by fewest queued orders, so it may pick a squad mate. Flags: bit 0 keep the queue, bit 3 act
+    without the host test and past the direct-control refusal, bit 5 one piece with rotation.
+  - Who may: `0x1B6DC0(action, actor)` = action name in the soldier's `fortifications` list OR an
+    item of the action's item list (`action+0x3E0`) carried. Count = floor(resources / cost
+    `action+0x8C8`).
+  - By hand: plan = `0x662D40(0x390)` then `0x8FEC20(plan, 0, params*, action+0x890, float
+    action+0x8B8, bool bit5, int count, action+0x8D0)`; sequence = `0x8FFF60(xmm0 cost, rdx plan,
+    r8 action, r9 flags*)` (0x3A8 bytes, takes a plan reference); give with `0x8047C0(actor, seq,
+    &{u32 5, i32 [0x1584508]})`; drop our plan reference (`0x662AC0`). Params: `0x7A7200(params,
+    vec3*)` makes a point target, `+0x10` = second point for the yaw; destroy with `0x565010` on
+    `+0x30` and `0xB8EE0` on `+0x20`.
+  - `0x8047C0` goes to human brain vt `+0x90` = `0x91DC20` -> `0x91E4C0` (bit 4 clears the queue,
+    bit 1 inserts first, bit 2 appends, queue at `brain+0x40`). `s::attach` works on `brain+0xF0`
+    instead, outside the queue the capacity count reads: prefer `0x8047C0`.
+  - The ghost-outline command (id 0x55) is not read when the order is made; skipping it is guessed
+    to lose only the outline.
+  - Medic zone: same class and path, macro has only `install` (no cost, item, walk or animation).
+    `eMedicTentExtender` has no per-tick update; its event handler `0x1C6770` binds the zone to its
+    owner soldier and sets byte `brain+0x3D8`. "Medic only" looks like a panel condition.
+    `eAutoMedicControl` is the toggle button, not the placement.
+  - Cost is spent inside the sequence (`0x9003C7`), so both routes keep it. Not found: whether cost 0
+    passes the "resources > queued pieces" test.
+- Verdict: feasible with more work; untested in game. Guessed parts: yaw convention, flag 0x20 being
+  enough, the skipped outline, who destroys the sequence's plan reference.
 
 ## History and findings (older sections, kept for the addresses and measurements)
 
