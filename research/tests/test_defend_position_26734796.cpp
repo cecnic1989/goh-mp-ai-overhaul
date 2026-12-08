@@ -163,6 +163,16 @@ int main() {
                         assert(std::hypot(four[i].at.x - four[j].at.x, four[i].at.y - four[j].at.y) >=
                                p::open_gap * .75f * 20.f - .01f);
                 }
+                { // another squad's men lie on this ground: nobody of this plan within the spacing of them
+                    std::array<p::Planned, 4> alone{}, beside{};
+                    p::plan(centre, ring, north, nullptr, 0, 4, 20.f, alone.data(), 0.f, [](p::Vec3) { return 1u; });
+                    const std::array<p::Vec3, 2> others{alone[0].at, alone[1].at};
+                    p::plan(centre, ring, north, nullptr, 0, 4, 20.f, beside.data(), 0.f, [](p::Vec3) { return 1u; }, 0,
+                            0.f, others.data(), 2);
+                    for (unsigned i = 0; i < 4; ++i)
+                        for (const auto& o : others)
+                            assert(std::hypot(beside[i].at.x - o.x, beside[i].at.y - o.y) >= p::open_gap * .5f * 20.f - .01f);
+                }
                 // every spot sees, the northern ones further: the men take the best of them, still apart
                 const auto north_best = [](p::Vec3 at) { return at.y > 225.f ? 30u : 10u; };
                 p::plan(centre, ring, north, nullptr, 0, 4, 20.f, four.data(), 0.f, north_best);

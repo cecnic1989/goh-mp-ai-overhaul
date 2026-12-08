@@ -834,3 +834,9 @@ sharing cover claims with tactical infantry, an offline fixture for
   point; it now faces straight out from the centre through the work.
 - With an engineer in the squad (`f.sh fe1 none bags 900 240 noenemy engineer`, facing west): one trench,
   lying across the front (north-south), and five foxholes; 8 of 8 at their places.
+- Two squads on one ground (owner: "do we also need to handle the same for overlapping fortify squads"):
+  `policy::plan` takes `others`, the places of men of other defences; cover within `cover_gap` of one
+  and open spots within the spacing of one are passed over. Unit test added. In game (`two.sh tf1
+  fortify hill`): 14 posts, the closest pair of different presses 5.8 m, both in cover (the 5 m rule).
+  Note for the test: the game merges a selection into one group, so the second press took 12 men,
+  four of them from the first.

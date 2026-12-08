@@ -155,22 +155,29 @@ inline constexpr float view_share = .75f;
 // preferred, down to three quarters of the spacing, and among them the men take the best first;
 // a cover place is not asked (its object stands in the way by design).
 // `core`: see `fill` below; 0 = the whole area.
+// `others`: the places of men of other defences on this ground. They are kept clear of like places of
+// this plan: no shared cover, and the spacing in the open holds between squads too.
 // `held`: the first so many of `out` are given, the places of men who are in cover already and stay
 // there. The rest of the `n` are planned around them, as around any man in cover.
 template <class Sees>
 inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, unsigned count, unsigned n,
-                 float metre, Planned* out, float cover_within, Sees sees, unsigned held = 0, float core = 0.f) {
+                 float metre, Planned* out, float cover_within, Sees sees, unsigned held = 0, float core = 0.f,
+                 const Vec3* others = nullptr, unsigned other_count = 0) {
     cover_within = std::max(radius, cover_within);
     core = core > 0 ? std::min(core, radius) : radius;
     const auto clear = [&](Vec3 at, unsigned made) {
         for (unsigned i = 0; i < made; ++i)
             if (std::hypot(out[i].at.x - at.x, out[i].at.y - at.y) < cover_gap * metre) return false;
+        for (unsigned i = 0; i < other_count; ++i)
+            if (std::hypot(others[i].x - at.x, others[i].y - at.y) < cover_gap * metre) return false;
         return true;
     };
     // For a spot in the open: `apart` from every man placed so far.
     const auto roomy = [&](Vec3 at, unsigned made, float apart) {
         for (unsigned i = 0; i < made; ++i)
             if (std::hypot(out[i].at.x - at.x, out[i].at.y - at.y) < apart * metre) return false;
+        for (unsigned i = 0; i < other_count; ++i)
+            if (std::hypot(others[i].x - at.x, others[i].y - at.y) < apart * metre) return false;
         return true;
     };
     const Vec3 across{-facing.y, facing.x, 0};
@@ -208,7 +215,7 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
         out[made++] = {{best->at.x, best->at.y, centre.z}, true, best->worth};
     }
     const auto worth = [&](Vec3 at) { return static_cast<float>(sees(at)); };
-    if (!made && core >= radius) { // no cover: the even spread as it is, if every man sees from his spot about as well
+    if (!made && core >= radius && !other_count) { // no cover: the even spread as it is, if every man sees from his spot about as well
         float least = 0, most = 0; // as from the best spot there is
         for (unsigned i = 0; i < n; ++i) {
             out[i] = {area_spot(centre, radius, i, n), false};
@@ -854,6 +861,15 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
     // is taken when it leaves fewer men blind, or as many and more of them in cover.
     unsigned found = 0, covered = 0, blind = 0;
     float reach = radius;
+    // The places of the men of other defences (not these men's own posts, which are planned anew).
+    static std::array<s::Vec3, 64> others; // game thread only
+    unsigned other_count = 0;
+    for (unsigned k = 0; k < post_count; ++k) {
+        const Post& other = posts[k];
+        bool own = other.commanded || other.stood_down;
+        for (unsigned i = 0; i < n && !own; ++i) own = other.man.matches(men[i]);
+        if (!own) others[other_count++] = other.goal;
+    }
     for (const float wider : {1.f, 1.5f, 2.f}) {
         const float out = std::min(radius * wider, std::max(radius, policy::reach_most * metre));
         const float area = wider > 1.f && blind ? std::min(radius * wider, std::max(radius, policy::vantage_most * metre))
@@ -864,7 +880,7 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
                                   : 0;
         for (unsigned i = 0; held < n && i < seen_places; ++i) places[i].worth = rate(places[i]);
         policy::plan(origin, area, facing, places.data(), seen_places, n, metre, wider_plan.data(), out, sees, held,
-                     radius);
+                     radius, others.data(), other_count);
         unsigned in_cover = 0, unseeing = 0;
         for (unsigned i = 0; i < n; ++i) { // a spot in the open gets its worth here: every spot has one from now on
             if (!wider_plan[i].cover) wider_plan[i].worth = static_cast<float>(sees(wider_plan[i].at));
