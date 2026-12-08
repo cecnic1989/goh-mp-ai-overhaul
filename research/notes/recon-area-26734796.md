@@ -267,3 +267,14 @@ advantage of cover and moving"); agreed to the mod routing the scouts in place o
   stretches, 8 of 8 alive, `seen_by_enemy` 0-1 with one peak of 2. Sightings while on the move came
   from 78 to 105 m (men on their feet, or still marked from an earlier sighting: once spotted a man
   stays so to 100 m until the line of sight breaks).
+
+### A bush he cannot reach, and small review leftovers (2026-12-08)
+- Seen in every `r6` run: man 33372's first spot lay beyond the mission's edge (x 1400), the re-pick
+  took the nearest bush, which lay beyond it too (1453 1931), and he ended lying in the open on the
+  edge, where raiders sighted him from 41 to 52 m each run. Now each walk that stops short bars its
+  direction (`Scout::barred`, up to 3): the re-pick leaves out bushes within 60 degrees of a barred
+  way. Run `ed2`: 8 of 8 "in his place, hidden" (he took a bush at (980 2750) inland).
+- The fall-back bush becomes his spot only when no other scout's spot is within `apart` 20 m.
+- A movement mode other than the one given counts as the player's only after 3 s (`mode_differs`).
+  NOT yet checked with a real click on the mode button after this change.
+- The note for a prone scout getting up for the player's own order now reads "the player's order: up".

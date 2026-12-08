@@ -170,6 +170,8 @@ struct Scout {
     Tick spotted{};      // an enemy close by saw him then, from `spotter`
     s::Vec3 spotter{};
     bool broke{};        // he has fallen back in this alarm
+    std::array<s::Vec3, 3> barred{}; // the ways his walk to a spot stopped short (as many as `respot`)
+    Tick mode_differs{}; // since then his movement mode is not the one given him
     bool in_sight{};     // an enemy sees him now (for the log)
     bool busy_wait{};    // he hid where he was because something else held him: on to his spot when he is free
     Byte breaks{};       // fall-backs since he got his spot
@@ -390,16 +392,21 @@ inline bool crowds(const Scout* p, s::Vec3 place, float within) {
     return false;
 }
 // `clear`: not within that distance of another scout's spot (a new spot of his own keeps the spacing).
-inline bool nearest_hide(const Scout* p, s::Vec3 at, float radius, float L, s::Vec3& out, float clear = 0) {
+// `barred`: the ways he could not go from here (unit vectors); a place within 60 degrees of one is left out.
+inline bool nearest_hide(const Scout* p, s::Vec3 at, float radius, float L, s::Vec3& out, float clear = 0,
+                         const s::Vec3* barred = nullptr, unsigned bars = 0) {
     float best = radius;
     bool found = false;
     claimant = p;
     claim_radius = 3.f * L;
     for (unsigned i = 0; i < hide_count; ++i) {
         const s::Vec3 h{hides[i].at.x, hides[i].at.y, at.z};
-        if (const float away = policy::distance(at, h);
-            away < best && inside(h) && !taken(h) && !(clear > 0 && crowds(p, h, clear)))
-            best = away, out = h, found = true;
+        const float away = policy::distance(at, h);
+        if (!(away < best) || !inside(h) || taken(h) || (clear > 0 && crowds(p, h, clear))) continue;
+        bool shut = false;
+        for (unsigned b = 0; b < bars && !shut; ++b)
+            shut = (h.x - at.x) * barred[b].x + (h.y - at.y) * barred[b].y > .5f * away;
+        if (!shut) best = away, out = h, found = true;
     }
     return found;
 }
@@ -827,7 +834,7 @@ inline void tick(const s::World& w, Address actor) {
         } else if ((p->low || p->crouched) && stand_up && live && ours()) {
             p->low = p->crouched = false;
             stand_up(actor);
-            note("calm again: up");
+            note("the player's order: up");
         } else if (p->low && stand_up && live && ours()) {
             p->low = false;
             stand_up(actor);
@@ -985,10 +992,15 @@ inline void tick(const s::World& w, Address actor) {
             break;
         }
         // His spot cannot be reached (the edge of the map, water): the nearest hiding place instead, once.
-        if (!there && !p->refuge && p->respot < 2) {
+        // Not one that lies the way he could not go (a bush beyond the edge is no nearer than the spot was).
+        if (!there && !p->refuge && p->respot < p->barred.size()) {
+            const float short_by = policy::distance(at, p->goal);
+            p->barred[p->respot] = short_by > 0.f ? s::Vec3{(p->goal.x - at.x) / short_by, (p->goal.y - at.y) / short_by, 0.f}
+                                                  : s::Vec3{};
             ++p->respot;
-            if (s::Vec3 other{}; d::nearest_hide(p, at, policy::respot_within * L, L, other, policy::apart * L) ||
-                                 d::nearest_hide(p, at, policy::respot_within * L, L, other)) {
+            if (s::Vec3 other{};
+                d::nearest_hide(p, at, policy::respot_within * L, L, other, policy::apart * L, p->barred.data(), p->respot) ||
+                d::nearest_hide(p, at, policy::respot_within * L, L, other, 0, p->barred.data(), p->respot)) {
                 p->order.abandon();
                 p->spot = other;
                 p->hidden_place = p->spot_hidden = true;
@@ -1009,8 +1021,17 @@ inline void tick(const s::World& w, Address actor) {
             p->hold_due = false;
             if (d::mode_of(actor) == 0 && !p->player_mode) own_mode(1);
             if (!p->hidden_place && !p->low && go_prone) p->low = true, go_prone(actor);
-        } else if (!p->hold_due && live && p->mode_touched && d::mode_of(actor) != p->mode_set) {
-            p->player_mode = true; // changed by the player since: his choice from here on
+        } else if (!p->hold_due && live && !p->player_mode && p->mode_touched && d::mode_of(actor) != p->mode_set) {
+            // Another mode than the one given him, and for some seconds (the game itself changes it for a
+            // moment when the squad is ordered about): the player's choice from here on.
+            if (!p->mode_differs) {
+                p->mode_differs = w.now ? w.now : 1;
+            } else if (w.now - p->mode_differs > w.duration(3.f)) {
+                p->player_mode = true;
+                note("his movement mode was changed: it stands");
+            }
+        } else {
+            p->mode_differs = 0;
         }
         // Seen by an enemy close by: he breaks contact, one bound back to a hiding place farther from
         // that enemy, and comes back when it is calm.
@@ -1023,7 +1044,9 @@ inline void tick(const s::World& w, Address actor) {
                     p->hold_due = true; // no order given: Hold Position again
                 } else {
                     // Seen here again and again: the bush he falls back to is his place from now on.
-                    if (++p->breaks >= policy::breaks_most) p->spot = back, p->spot_hidden = true;
+                    // Not one within `apart` of another scout's place: there he only waits.
+                    if (++p->breaks >= policy::breaks_most && !d::crowds(p, back, policy::apart * L))
+                        p->spot = back, p->spot_hidden = true;
                     if ((p->low || p->crouched) && stand_up) p->low = p->crouched = false, stand_up(actor);
                     p->goal = back;
                     p->refuge = true;
