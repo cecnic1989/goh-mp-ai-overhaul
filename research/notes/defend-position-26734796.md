@@ -135,9 +135,30 @@ who are all defending, it ends their defence.
   man taken by one of the mod's errands on his way to his place stays a member and is sent there
   afterwards (before: released). Not reproduced in game; the sandbag on/off run is unchanged (3
   foxholes, clean switch-off).
-- Open questions: riflemen still prefer blind cover to open ground that sees (owner to decide); a man
-  lying on a good open spot is not kept at a second press, so off and on reshuffles the men in the
-  open; the must-see rule rates a place 0 that sees 40 m and 200 m but not 80 and 120 m.
+- OWNER 2026-12-07 late: "I'm fine repositioning guys esp if they're a sniper, machine gunner, AT and
+  medic". Built:
+  - Blind cover (rated 0) is no longer taken in the plan's cover pass. It is taken after every spot
+    in the open that sees and before a man lies blind in the open (`blind_cover` in `policy::plan`).
+    `assign` counts a man behind blind cover as blind, so the area grows for him as for a man in the
+    open.
+  - Cover is blind only when no ray straight ahead is clear at any range (`policy::cover_view`);
+    otherwise its worth is the plain sum. Reason: the flat sandbags see 40 m and 200 m but not the dip
+    at 80 to 120 m, the open-ground rule (`view_worth`) calls that 0, and the men would have left
+    good sandbags. The cache now holds the ray mask, not the worth.
+  - `worth_moving` covers the anti-tank man too. To machine gunner, anti-tank man and sniper blind
+    cover does not count as cover in the pick (`counts_as_cover`).
+  - A medic in cover forward of the middle is not kept (`keeps_cover`): he picks with the rest.
+  - In game: ridge with sandbags on the reverse slope: 7 men on crest spots, 1 behind a bag that
+    sees (before: 6 behind blind bags). Second press from there: `stayed=1 moved=1` (a kept man sent
+    on). Flat sandbags: 4 in cover, 4 behind, as before. Plain ridge: 7 on the crest, the medic in
+    cover behind.
+  - After review: a man who keeps blind cover no longer counts as blind for growing the area (no
+    plan changes his place); cover forward of the middle is no cover to the medic in the pick either,
+    so he cannot choose back the place he was released from. Left as it is: blind cover taken late
+    needs only the 5 m cover spacing to the men in the open, and a man in the open may lie in front
+    of it (the man behind it sees nothing to the front anyway).
+- Open: a man lying on a good open spot is not kept at a second press, so off and on reshuffles the
+  men in the open.
 
 ### The gesture and the ring (no longer Fortify's input; parked in `mods/area_marker.hpp` and
 ### `filemod/src/area_marker/` for a later order that sends men somewhere)

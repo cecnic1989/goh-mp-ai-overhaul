@@ -183,6 +183,9 @@ int main() {
                 p::plan(centre, ring, north, nullptr, 0, 4, 20.f, four.data(), 0.f,
                         [](p::Vec3 at) { return at.y > 150.f ? 30u : 25u; });
                 for (unsigned i = 0; i < 4; ++i) assert(near_value(four[i].at.x, p::area_spot(centre, ring, i, 4).x));
+                // cover: blind only when nothing straight ahead is seen
+                static_assert(p::cover_view(0xf39) == 20 && p::cover_view(0xf00) == 0 && p::cover_view(0x001) == 1 &&
+                              p::cover_view(0xfff) == p::view_best);
                 // a spot's worth: nothing without two of the first three ranges straight ahead
                 static_assert(p::view_worth(0xfff) == 3 * (1 + 2 + 3 + 5) && p::view_worth(0x001) == 0 &&
                               p::view_worth(0xff0) == 0 && p::view_worth(0x003) == 3 && p::view_worth(0x00f) == 11);
@@ -200,17 +203,31 @@ int main() {
                                                {{400.f, 0, 0}, 5, true, 10.f}}};
                 std::array<p::Planned, 4> got{};
                 p::plan(centre, 500.f, north, rated.data(), 4, 4, 20.f, got.data());
-                assert(got[0].at.x == 200.f && got[1].at.x == -300.f && got[2].at.x == 400.f && got[3].at.x == 0.f);
-                for (const auto& man : got) assert(man.cover);
+                assert(got[0].at.x == 200.f && got[1].at.x == -300.f && got[2].at.x == 400.f);
+                // the blind place: not while a spot in the open sees; it beats lying blind in the open
+                assert(got[0].cover && got[1].cover && got[2].cover && !got[3].cover);
+                p::plan(centre, 500.f, north, rated.data(), 4, 4, 20.f, got.data(), 0.f, [](p::Vec3) { return false; });
+                assert(got[3].cover && got[3].at.x == 0.f && got[3].worth == 0.f);
                 rated[3].worth = -1.f; // not rated (a corner, a window): by nearness with those that see well
                 rated[1].at.x = 450.f;
                 p::plan(centre, 500.f, north, rated.data(), 4, 2, 20.f, got.data());
                 assert(got[0].at.x == -300.f && got[1].at.x == 400.f);
-                for (auto& place : rated) place.worth = 0.f; // all blind: the nearest, as without a rating
+                for (auto& place : rated) place.worth = 0.f; // all blind and no view in the open: the nearest
+                p::plan(centre, 500.f, north, rated.data(), 4, 1, 20.f, got.data(), 0.f, [](p::Vec3) { return false; });
+                assert(got[0].cover && got[0].at.x == 0.f);
                 p::plan(centre, 500.f, north, rated.data(), 4, 1, 20.f, got.data());
-                assert(got[0].at.x == 0.f);
+                assert(!got[0].cover);
             }
-            // kept cover is given up only by the machine gunner and the sniper, for twice the view
+            // kept cover is given up only by the machine gunner, the anti-tank man and the sniper, for twice the view
+            static_assert(p::worth_moving(p::Role::at, 0.f, 25.f) && !p::worth_moving(p::Role::medic, 0.f, 33.f));
+            // to them blind cover is no cover; the medic and the riflemen take it as cover
+            static_assert(!p::counts_as_cover(p::Role::mg, true, 0.f) && p::counts_as_cover(p::Role::mg, true, -1.f) &&
+                          p::counts_as_cover(p::Role::medic, true, 0.f) && !p::counts_as_cover(p::Role::medic, false, 9.f) &&
+                          !p::counts_as_cover(p::Role::medic, true, 9.f, true, .5f) &&
+                          p::counts_as_cover(p::Role::medic, true, 9.f, true, -.5f));
+            // a medic in cover forward of the middle does not keep it
+            static_assert(!p::keeps_cover(p::Role::medic, true, 1.f) && p::keeps_cover(p::Role::medic, true, -1.f) &&
+                          p::keeps_cover(p::Role::medic, false, 1.f) && p::keeps_cover(p::Role::rifle, true, 1.f));
             // and only for a spot about as good as any
             static_assert(p::worth_moving(p::Role::mg, 0.f, 25.f) && p::worth_moving(p::Role::sniper, 12.f, 25.f) &&
                           !p::worth_moving(p::Role::mg, 13.f, 25.f) && !p::worth_moving(p::Role::mg, -1.f, 33.f) &&
