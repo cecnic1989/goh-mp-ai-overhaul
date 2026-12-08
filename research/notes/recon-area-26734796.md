@@ -218,3 +218,17 @@ advantage of cover and moving"); agreed to the mod routing the scouts in place o
   "within 2.5 m", checked while he still walked, and `settle` ends his order there. Now: within 0.8 m,
   or within 2.5 m once his walk has ended. Seen after: crouched inside the bush, 0.8 m from its origin.
   Village again 11 of 12 in bushes.
+
+### Saves, and ground without bushes (2026-12-08)
+- Save made 60 s into a recon (8 scouts spread), loaded from the main menu and again from inside the
+  mission: loads, no fault. The module's state is not in the save: the men come back on Return Fire and
+  Hold Position, where they were, and the button is not lit. Pressing Recon takes them up again
+  (new spots round their middle); switching it off then "restores" Return Fire / Hold, the modes they
+  had at that press. What they had before the first press is lost with the load.
+- Harness only: loading a save in a session the harness auto-started (`auto_mission`) ends in the game's
+  "must be single instance" exception (eGUI_PageScene.cpp:42, `gui:pm:activate(page_launcher_
+  singleplayer)`). Not so when the game is started to its menu (`local-work/menu_start.ps1`) and the
+  save loaded from there, so not something a player meets.
+- No bushes (a test build with the hide list emptied, not committed; `r6.sh nb1 assault 130 noenemy`):
+  8 open spots, the men lie there; 8 of 8 alive, `seen_by_enemy` 0-2, no fall-back (there is no bush to
+  fall back to). On this small map five of the eight spots lay beyond the edge and the men stopped on it.
