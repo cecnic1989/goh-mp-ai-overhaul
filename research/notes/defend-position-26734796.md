@@ -817,3 +817,9 @@ sharing cover claims with tactical infantry, an offline fixture for
   (`t43b.sh`: 1 man kept his cover, 7 sent). When all men are already in cover they all keep their
   places by design, and only Hold Position and the lit button show it. A press while they still
   walk stops them where they are.
+- Correction, same day (owner: "they don't all face the same direction"): facing was not so. One
+  point 60 m ahead of the centre turns the works of men far out on a 15 m line inwards (a man 40 m
+  to the side by about 34 degrees). `Post::front` now keeps the squad's facing at the press, and a
+  fronted post begins every work towards `where + front`: parallel. All-round posts are unchanged
+  (straight out from the centre). Seen in game (`t58b.sh`, facing west): four foxholes in view,
+  every sandbag rim on the west side. Cover is still taken against the threat point.

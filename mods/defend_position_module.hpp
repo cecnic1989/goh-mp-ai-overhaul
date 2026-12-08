@@ -459,6 +459,7 @@ struct Post {
     s::Vec3 centre{}; // the area's centre and radius: his cover must lie in or just outside it
     float radius{};
     s::Vec3 threat{}; // where the enemy is, or is expected: he takes cover against this point
+    s::Vec3 front{};  // the squad's facing at the press (unit; zero all-round): what he builds faces this way
     s::Vec3 goal{};  // where he is sent: cover near the spot, else the spot
     s::OrderRef order{};
     Tick since{};
@@ -896,6 +897,7 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
         post.centre = origin;
         post.radius = reach;
         post.threat = has_facing ? threat : policy::outward(origin, post.spot, threat_range * metre, threat);
+        post.front = facing;
         post.fights_armour = roles[man] == Role::at;
         post.since = w.now;
         covers += post.cover;
@@ -1573,8 +1575,13 @@ inline void tick(const s::World& w, Address actor) {
         };
         const auto begin = [&](const char* name, s::Vec3 where, const char* what) {
             const Address action = build::action(name);
+            // Every work of a squad with a front faces the same way: along the front, not at one point
+            // ahead (men far out on a wide line would turn their works in towards it).
+            const bool fronted = p->front.x != 0.f || p->front.y != 0.f;
+            const s::Vec3 towards = fronted ? policy::along(where, p->front, 2.f * L)
+                                            : policy::outward(p->threat, where, -2.f * L, where);
             if (!action || !build::may(action, actor) || !build::has_tool(action, actor) ||
-                !build::start(action, actor, where, policy::outward(p->threat, where, -2.f * L, where)))
+                !build::start(action, actor, where, towards))
                 return false;
             note(what);
             p->state = Post::State::building;
