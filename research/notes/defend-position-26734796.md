@@ -832,3 +832,5 @@ sharing cover claims with tactical infantry, an offline fixture for
   work ended and lay beside it; he now looks again from his place for some seconds (`hole_ready`)
   and gets in (seen on the hill). All-round, a foxhole dug for a neighbour faced the digger's threat
   point; it now faces straight out from the centre through the work.
+- With an engineer in the squad (`f.sh fe1 none bags 900 240 noenemy engineer`, facing west): one trench,
+  lying across the front (north-south), and five foxholes; 8 of 8 at their places.
