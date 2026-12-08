@@ -80,10 +80,16 @@ inline constexpr float spotted_within = 50.f, back_gain = 10.f, back_most = 40.f
 // may still stand there, unseen by him). From his `breaks_most`-th fall-back in one posting the bush he
 // fell back to is his place: no more walking back to where he keeps being seen.
 inline constexpr float away_seconds = 45.f;
+// In his bush when it is calm: lying (true) or crouching (false). Lying: the game spots a man who stands
+// or squats from 100 m and one who lies from 50 m (set/vision/spotting.inc, "spot_human": stand 100,
+// squat 100, crawl 50; with the stealth skill 50 / 50 / 25 when still). Squatting buys nothing.
+inline constexpr bool bush_prone = true;
 // An enemy that has him as its target (it is shooting at him, or about to) counts as having seen him
 // from this far: fire from beyond `spotted_within` moves him too.
 inline constexpr float engaged_within = 150.f;
-inline constexpr unsigned breaks_most = 2;
+// A spot that cannot be reached (the map's edge, water): the nearest bush within this instead.
+inline constexpr float respot_within = 60.f;
+inline constexpr unsigned breaks_most = 2, breaks_stop = 4; // after `breaks_stop` he stays and lies low
 inline unsigned spots(Vec3 centre, float radius, const Place* places, unsigned count, unsigned n, float metre, Spot* out) {
     struct Candidate {
         Vec3 at;
@@ -162,6 +168,8 @@ struct Scout {
     Tick spotted{};      // an enemy close by saw him then, from `spotter`
     s::Vec3 spotter{};
     bool broke{};        // he has fallen back in this alarm
+    bool in_sight{};     // an enemy sees him now (for the log)
+    bool busy_wait{};    // he hid where he was because something else held him: on to his spot when he is free
     Byte breaks{};       // fall-backs since he got his spot
     bool player_mode{};  // the player has changed his movement mode at his place: it stands
     bool ducked{}, duck{}; // stopped on his way for an enemy in this alarm; to look for a hiding place close by
@@ -246,7 +254,8 @@ inline bool enemy_near(Address actor, float radius) {
 // to them, visible now, of one of our men). For the log, and the measure of the whole thing.
 inline unsigned seen_now(const s::World& w) {
     std::array<bool, 64> flagged{};
-    std::array<float, 64> nearest{};
+    std::array<float, 64> nearest{}, any{};
+    std::array<bool, 64> aimed{};
     unsigned seen = 0;
     s::actors(w, [&](Address a) {
         if (s::owner(a) == local_owner || s::dead_human(a)) return;
@@ -265,13 +274,25 @@ inline unsigned seen_now(const s::World& w) {
                     const s::Vec3 from = s::pos(a);
                     const auto brain = read<Byte>(a, 0x30) & 4 ? read<Address>(a, 0xdc8) : 0; // a soldier's
                     const bool engaging = brain && read<Address>(brain, 0x3b8) == sub;
-                    if (const float off = policy::distance(from, s::pos(target));
-                        off <= (engaging ? policy::engaged_within : policy::spotted_within) * w.length &&
+                    const float off = policy::distance(from, s::pos(target));
+                    if (any[i] == 0.f || off < any[i]) any[i] = off;
+                    aimed[i] = aimed[i] || engaging;
+                    if (off <= (engaging ? policy::engaged_within : policy::spotted_within) * w.length &&
                         (nearest[i] == 0.f || off < nearest[i]))
                         nearest[i] = off, scouts[i].spotted = w.now ? w.now : 1, scouts[i].spotter = from;
                 }
         }
     });
+    // Each new sighting, for the log: from how far, and how he was placed (the measure of hiding).
+    for (unsigned i = 0; i < scout_count; ++i) {
+        Scout& one = scouts[i];
+        if (flagged[i] && !one.in_sight)
+            log::write(log::Level::verbose, "RECON-SIGHTED man=%u from=%.0f m state=%u in_bush=%d prone=%d crouched=%d aimed=%d",
+                       one.man.id, static_cast<double>(any[i] / w.length), static_cast<unsigned>(one.state),
+                       static_cast<int>(one.hidden_place), static_cast<int>(one.low), static_cast<int>(one.crouched),
+                       static_cast<int>(aimed[i]));
+        one.in_sight = flagged[i];
+    }
     return seen;
 }
 // Every hiding place of the scene (bushes: the cover search does not offer them), read once.
@@ -318,6 +339,23 @@ inline void load_hides(const s::World& w, Address man) {
     hides_loaded = true;
     hide_count = survey(w, man, {}, 1e6f, hides.data(), static_cast<unsigned>(hides.size()));
     log::write(log::Level::verbose, "RECON-HIDES %u in this scene", hide_count);
+    // The terrain's own rectangle is the outermost edge there can be (5 m inside it: no spot on the rim).
+    // A mission's playable ground is often smaller: that edge is learnt as before (learn_edge).
+    if (const Address terrain = read<Address>(w.scene, 0x18)) {
+        const Address levels = read<Address>(terrain, 0x58);
+        const Address level = levels && levels != read<Address>(terrain, 0x60) ? read<Address>(levels) : 0;
+        const int cell = level ? read<int>(level) : 0;
+        const float off[2]{read<float>(terrain, 0x34), read<float>(terrain, 0x38)};
+        for (int axis = 0; axis < 2 && cell > 0; ++axis) {
+            const int cells = read<int>(level, axis ? 0x1C : 0x18);
+            if (cells <= 0 || !std::isfinite(off[axis])) continue;
+            const float in = 5.f * w.length;
+            edge_lo[axis] = -off[axis] + in;
+            edge_hi[axis] = static_cast<float>(cells) * static_cast<float>(cell) - off[axis] - in;
+        }
+        log::write(log::Level::verbose, "RECON-TERRAIN x %.0f..%.0f y %.0f..%.0f", static_cast<double>(edge_lo[0]),
+                   static_cast<double>(edge_hi[0]), static_cast<double>(edge_lo[1]), static_cast<double>(edge_hi[1]));
+    }
 }
 // The hiding place that takes a man at `at` farthest towards `spot` in one bound; false: none, and
 // `out` is a point in the open on the straight line.
@@ -450,7 +488,8 @@ inline void assign(const s::World& w, const Address* men, unsigned n, unsigned g
         p->idle = 0;
         p->spot = p->goal = planned[i].at;
         p->breaks = 0;
-        p->broke = p->player_mode = false;
+        p->busy_wait = false;
+        p->broke = false;
         p->spotted = 0;
         p->hidden_place = p->spot_hidden = planned[i].hidden;
         p->stalls = 0;
@@ -699,7 +738,8 @@ inline void tick(const s::World& w, Address actor) {
             if (ours()) {
                 if ((p->low || p->crouched) && stand_up) stand_up(actor);
                 // His movement mode as it was, unless the player has changed it since.
-                if (p->mode_touched && d::mode_of(actor) == p->mode_set && p->mode_set != p->mode_before)
+                if (p->mode_touched && !p->player_mode && d::mode_of(actor) == p->mode_set &&
+                    p->mode_set != p->mode_before)
                     d::set_mode(actor, p->mode_before);
             }
         }
@@ -747,7 +787,7 @@ inline void tick(const s::World& w, Address actor) {
         p->hidden_place = at_spot ? p->spot_hidden : here_hides;
         p->takeover = false;
         if (live && ours()) {
-            if (!p->hidden_place || p->alarmed) {
+            if (!p->hidden_place || p->alarmed || policy::bush_prone) {
                 if (go_prone && !p->low) go_prone(actor);
                 p->low = true;
             } else if (crouch) {
@@ -761,6 +801,7 @@ inline void tick(const s::World& w, Address actor) {
     const auto lie_down = [&] {
         if (p->low || !go_prone || !live || !ours()) return;
         p->low = true;
+        p->crouched = false;
         go_prone(actor);
         note("enemy near: down");
     };
@@ -818,6 +859,7 @@ inline void tick(const s::World& w, Address actor) {
             if (w.now - p->since > w.duration(20.f)) {
                 p->refuge = p->alarmed != 0; // stopped for an enemy: on to his spot when it is calm
                 settle(false, "busy: hides where he is");
+                p->busy_wait = true;
             }
             break;
         }
@@ -844,7 +886,7 @@ inline void tick(const s::World& w, Address actor) {
             }
             break;
         }
-        if (live) own_mode(0); // Hold Position would walk him back
+        if (live && !p->player_mode) own_mode(0); // Hold Position would walk him back
         const bool contact = d::last_contact && w.now - d::last_contact < w.duration(policy::contact_seconds);
         s::Vec3 goal = p->spot;
         bool hop = false, hop_hidden = false;
@@ -931,8 +973,8 @@ inline void tick(const s::World& w, Address actor) {
         // His spot cannot be reached (the edge of the map, water): the nearest hiding place instead, once.
         if (!there && !p->refuge && p->respot < 2) {
             ++p->respot;
-            if (s::Vec3 other{}; d::nearest_hide(p, at, 30.f * L, L, other, policy::apart * L) ||
-                                 d::nearest_hide(p, at, 30.f * L, L, other)) {
+            if (s::Vec3 other{}; d::nearest_hide(p, at, policy::respot_within * L, L, other, policy::apart * L) ||
+                                 d::nearest_hide(p, at, policy::respot_within * L, L, other)) {
                 p->order.abandon();
                 p->spot = other;
                 p->hidden_place = p->spot_hidden = true;
@@ -958,7 +1000,8 @@ inline void tick(const s::World& w, Address actor) {
         }
         // Seen by an enemy close by: he breaks contact, one bound back to a hiding place farther from
         // that enemy, and comes back when it is calm.
-        if (spotted && !p->broke && d::fire_of(actor) != 0 && s::free_slot(actor) && ours()) {
+        if (spotted && !p->broke && p->breaks < policy::breaks_stop && d::fire_of(actor) != 0 && s::free_slot(actor) &&
+            ours()) {
             p->broke = true;
             if (s::Vec3 back{}; d::away_hide(p, at, p->spotter, L, back)) {
                 if (!p->player_mode) own_mode(0);
@@ -979,6 +1022,16 @@ inline void tick(const s::World& w, Address actor) {
                     break;
                 }
             }
+        }
+        // Held by something else when he was to go (a work he was at, a house he sat in): on to his spot
+        // once he is free, if it is calm.
+        if (p->busy_wait && !p->alarmed && live && ours() && s::free_slot(actor) && w.now - p->since > w.duration(3.f)) {
+            p->busy_wait = p->refuge = p->sought = false;
+            p->tries = 0;
+            p->state = State::pending;
+            p->since = w.now;
+            note("free again: to his spot");
+            break;
         }
         if (p->alarmed) {
             // In the open: behind something close by, unless the enemy is too near to get up.
@@ -1007,7 +1060,8 @@ inline void tick(const s::World& w, Address actor) {
             p->state = State::pending;
             p->since = w.now;
             note("calm again: back to his spot");
-        } else if (p->low && p->hidden_place && crouch && live && ours() && w.now - p->since > w.duration(2.f)) {
+        } else if (p->low && p->hidden_place && !policy::bush_prone && crouch && live && ours() &&
+                   w.now - p->since > w.duration(2.f)) {
             p->low = false;
             p->crouched = true;
             crouch(actor);

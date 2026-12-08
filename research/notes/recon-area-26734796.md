@@ -232,3 +232,27 @@ advantage of cover and moving"); agreed to the mod routing the scouts in place o
 - No bushes (a test build with the hide list emptied, not committed; `r6.sh nb1 assault 130 noenemy`):
   8 open spots, the men lie there; 8 of 8 alive, `seen_by_enemy` 0-2, no fall-back (there is no bush to
   fall back to). On this small map five of the eight spots lay beyond the edge and the men stopped on it.
+
+### Stance, sightings, the terrain's edge, and the second review of the day (2026-12-08)
+- Owner: "Does being prone in the bushes reduce the chance of being seen?" The game's rule
+  (`gamelogic.pak: set/vision/spotting.inc`, `spot_human`, metres times the global radius factor,
+  now 1): stand 100, squat 100, crawl 50, moving or still; with the stealth skill, still: 50 / 50 / 25,
+  crawling 30. "In cover" has the same numbers. Once spotted a man stays so to 100 m until the line of
+  sight breaks. Scoped rifles firing: 100. So squatting buys nothing and lying halves the distance.
+  `policy::bush_prone = true`: a scout lies in his bush from the start (was: crouch when calm).
+- New log line `RECON-SIGHTED man from=<m> state in_bush prone crouched aimed` at each new sighting by
+  an enemy. Runs of `r6.sh assault 130 noenemy`: no scout in a bush was sighted in the forced-crouch
+  runs (2) nor in the prone run (1); one in a bush at 19 m in an earlier run; the man who lay in the
+  open on the map edge was sighted at 45 to 52 m every time, which is the 50 m rule.
+- Terrain rectangle: `scene+0x18` terrain, `+0x34/+0x38` origin offsets, level `[terrain+0x58][0]`:
+  cell size at `+0`, cell counts at `+0x18/+0x1C` (bootcamp x -2055..2055 y -5955..6255; fall_gelb
+  +-6045; marvie +-7005). Now the outer bound of `inside` (5 m in), logged as `RECON-TERRAIN`. The
+  bootcamp mission's playable edge (x +-1400) is smaller than the terrain: a mission clip, still learnt
+  by `learn_edge`. A spot that cannot be reached is re-picked within `respot_within` 60 m (was 30).
+- Second review (six commits of the day): fixed: `player_mode` now also holds on the walk back and at
+  release, and is no longer reset by a re-route; Recon pressed on fortified men ends the defence the
+  way its own second press does (`stood_down`: place remembered, the defence's Hold lifted at once so
+  the recon reads the mode from before the defence); a man who hid where he was because something
+  else held him (a work in progress, a seat in a house) goes on to his spot when he is free
+  (`busy_wait`); no more than `breaks_stop` 4 fall-backs in one posting. Not changed: the adopted
+  fall-back bush is not checked against other scouts' spots at 20 m.

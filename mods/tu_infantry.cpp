@@ -204,7 +204,17 @@ void on_hooks_enabled(runtime::Address base) {
         const auto* p = defend_position::detail::post_of(actor);
         return p && !p->commanded && !p->stood_down;
     };
-    recon_area::leave_fortify = defend_position::on_command;
+    // Recon pressed for a man in a Fortify position: the defence ends for him as its own second press
+    // ends it (his place remembered, off the Hold Position it gave him). The Hold is lifted here and
+    // now, so the recon reads the movement mode he had before the defence, not the defence's.
+    recon_area::leave_fortify = [](runtime::Address actor) {
+        auto* p = defend_position::detail::post_of(actor);
+        if (!p || p->commanded || p->stood_down) return;
+        const auto brain = runtime::read<runtime::Address>(actor, 0xdc8);
+        if (!p->held_before && brain && ((runtime::read<unsigned>(brain, 0x398) >> 12) & 3) == 1)
+            ai_support::native<void (*)(runtime::Address, int)>(0x91B980)(brain, 0);
+        p->stood_down = true;
+    };
     // The game's fire mode (brain+0x398 bits 10-11), stored as the game's own command for the panel
     // button stores it (0xB9A7FF: a masked store, nothing else). Only ever for the local player's own
     // men, at his press of the Recon button, in single-player, and given back when the recon ends.
