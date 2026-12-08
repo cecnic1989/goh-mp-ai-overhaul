@@ -415,6 +415,7 @@ struct Post {
     bool fights_armour{}; // an anti-tank man: he stays when armour comes
     s::Vec3 danger{};  // in a refuge: where the armour was that he hid from
     bool prone{};     // the defence put him prone
+    bool held_before{}; // he was on Hold Position when the defence began: he is left on it when it ends
     bool lifted{};    // the defence took him off Hold Position for the walk to his place (a man posted in the open)
     bool commanded{}; // the player gave him a command since the defence began
     bool stood_down{}; // the player switched the defence off for him
@@ -556,6 +557,15 @@ inline bool taken_or_lost(s::Vec3 place) {
     if (claimant && claimant->radius > 0.f && !near_xy(claimant->centre, place, claimant->radius + area_slack))
         return true;
     return taken(place) || lost_near(place);
+}
+// Is a man of the defence around `centre` engaging an enemy?
+inline bool fighting(const s::World& w, s::Vec3 centre) {
+    for (unsigned i = 0; i < post_count; ++i) {
+        if (posts[i].centre.x != centre.x || posts[i].centre.y != centre.y) continue;
+        const Address man = s::resolve(w, posts[i].man);
+        if (man && engaged_subject(man, read<Address>(man, 0xdc8))) return true;
+    }
+    return false;
 }
 inline bool someone_shifting() {
     for (unsigned i = 0; i < post_count; ++i)
@@ -750,13 +760,18 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
     unsigned covers = 0;
     const auto post_at = [&](unsigned man, unsigned spot) {
         placed[man] = used[spot] = true;
+        // The movement mode the player had him on (1 = Hold Position). In a defence already, the mode
+        // is the defence's own: what he had before that one counts.
+        bool held_before = s::live_runtime(w) && ((read<unsigned>(read<Address>(men[man], 0xdc8), 0x398) >> 12) & 3) == 1;
         if (auto* old = post_of(men[man])) {
+            held_before = old->held_before;
             if (old->prone && stand_up && s::live_runtime(w) && s::autonomous(men[man], false)) stand_up(men[man]);
             drop(old);
         }
         if (post_count == posts.size()) return;
         Post& post = posts[post_count++];
         post = {};
+        post.held_before = held_before;
         post.man = s::identity(men[man]);
         post.spot = post.goal = planned[spot].at;
         post.cover = planned[spot].cover;
@@ -1179,11 +1194,12 @@ inline void tick(const s::World& w, Address actor) {
     };
     // On his belly by the defence's doing: laid down at his place, for shells, or in a refuge.
     const auto down = [&] { return p->prone || p->ducked || p->state == Post::State::sheltering; };
-    // Switched off: he is his squad's again, on his feet and off the Hold Position the defence gave him.
+    // Switched off: he is his squad's again, on his feet and off the Hold Position the defence gave him
+    // (a man the player had on Hold Position before stays on it, where he is now).
     if (p->stood_down) {
         if (s::live_runtime(w) && ours()) {
             if (down() && stand_up) stand_up(actor);
-            if (mode() == 1) set_mode(0);
+            if (mode() == 1 && !p->held_before) set_mode(0);
         }
         p->lifted = false;
         release("released: the defence was switched off");
@@ -1292,6 +1308,13 @@ inline void tick(const s::World& w, Address actor) {
             p->returns = 0;
         } else if (s::free_slot(actor) && p->returns < 3 && ours()) {
             again("interrupted, sent again");
+        } else if (on_errand && on_errand(actor)) {
+            // One of the mod's own errands took him on the way (the medic to a wounded man): he is a
+            // member all the same, away from his place. The rules for that send him there afterwards.
+            note("on an errand before he got to his place");
+            p->needs_hold = true;
+            p->state = Post::State::holding;
+            p->since = p->settled = w.now;
         } else {
             release("released");
         }
@@ -1343,8 +1366,10 @@ inline void tick(const s::World& w, Address actor) {
             w.now - p->settled > w.duration(build::dig_after) && s::free_slot(actor) && ours()) {
             s::Vec3 centre{};
             float nearest = 0;
+            // Not in a fight: nobody of this defence has an enemy he is engaging, and no man was lost here.
             if (!d::recent(d::impacts, w, p->goal, policy::shell_watch * L, policy::shell_quiet, centre, nearest) &&
-                !d::recent(d::armour, w, p->goal, policy::armour_far * L, policy::armour_quiet, centre, nearest)) {
+                !d::recent(d::armour, w, p->goal, policy::armour_far * L, policy::armour_quiet, centre, nearest) &&
+                !d::lost_near(p->goal) && !d::fighting(w, p->centre)) {
                 p->built = true;
                 const auto begin = [&](const char* name, s::Vec3 where, const char* what) {
                     const Address action = build::action(name);

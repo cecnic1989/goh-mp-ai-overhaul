@@ -128,6 +128,13 @@ who are all defending, it ends their defence.
   released. Open spots carry their worth in `Planned::worth` (set in `assign`). The view cache holds
   4096. Cost: about 70 spots (12 rays each) are rated within 7 ms by the log's clock; a village press
   is not measured yet.
+- Older weaknesses the same review found, fixed (2026-12-07): a man digs or puts up the tent only
+  when no man of his defence is engaging an enemy and no man was lost near his place (before: only
+  shells and armour were asked); a man who was on Hold Position before the defence stays on it when
+  the defence is switched off (`Post::held_before`; before: every man was put on free movement); a
+  man taken by one of the mod's errands on his way to his place stays a member and is sent there
+  afterwards (before: released). Not reproduced in game; the sandbag on/off run is unchanged (3
+  foxholes, clean switch-off).
 - Open questions: riflemen still prefer blind cover to open ground that sees (owner to decide); a man
   lying on a good open spot is not kept at a second press, so off and on reshuffles the men in the
   open; the must-see rule rates a place 0 that sees 40 m and 200 m but not 80 and 120 m.
