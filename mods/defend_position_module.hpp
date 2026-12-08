@@ -706,8 +706,31 @@ inline bool someone_shifting() {
     return false;
 }
 // Twice a second: a holding man who died or is gone leaves a loss at his place.
-inline Tick last_tally{};
+inline Tick last_tally{}, last_sides{};
+inline std::array<unsigned, 8> sides_last{};
 inline unsigned tally_hostile{}, tally_posts{};
+inline void sides(const s::World& w) {
+    // The soldiers alive by owner, for the log (the measure of any fight, with or without a defence).
+    if (s::live_runtime(w) && log::enabled(log::Level::verbose) && w.now - last_sides > w.duration(5.f)) {
+        last_sides = w.now;
+        std::array<unsigned, 8> owner{}, alive{};
+        unsigned sides = 0;
+        s::actors(w, [&](Address a) {
+            if (!(read<Byte>(a, 0x30) & 4) || s::dead_human(a)) return;
+            unsigned i = 0;
+            while (i < sides && owner[i] != s::owner(a)) ++i;
+            if (i == sides && sides < owner.size()) owner[sides++] = s::owner(a);
+            if (i < sides) ++alive[i];
+        });
+        if (alive != sides_last) {
+            char text[96]{};
+            int at = 0;
+            for (unsigned i = 0; i < sides && at < 80; ++i) at += std::snprintf(text + at, sizeof text - static_cast<unsigned>(at), " %u=%u", owner[i], alive[i]);
+            log::write(log::Level::verbose, "FIGHT soldiers by owner:%s", text);
+            sides_last = alive;
+        }
+    }
+}
 inline void sweep(const s::World& w) {
     now = w.now;
     loss_ticks = w.duration(policy::loss_seconds);
@@ -1330,6 +1353,7 @@ inline bool start(Address action, Address actor, s::Vec3 at, s::Vec3 towards) {
 inline void tick(const s::World& w, Address actor) {
     namespace d = detail;
     take_presses(w);
+    d::sides(w);
     if (!d::post_count) return;
     d::sweep(w);
     d::listen(w);

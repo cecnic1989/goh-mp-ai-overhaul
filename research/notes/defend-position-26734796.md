@@ -872,3 +872,5 @@ sharing cover claims with tactical infantry, an offline fixture for
   shelling 1, 4, 4 lost (9 of 36). The gain is some 8 m of enemy approach, within the scatter of the
   shelling. The depth comes from the rows: men 15 m apart in staggered rows need 13 m a row.
 - Not measured: a wave that can break the position (the scripted raiders cannot).
+- Log line `FIGHT soldiers by owner: <owner>=<alive> ...` (every 5 s when it changes, with or without a
+  defence; owner 0 the player, 2 the scripted enemy): the measure for the attack drills to come.
