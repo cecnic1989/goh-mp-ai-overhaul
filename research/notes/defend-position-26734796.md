@@ -7,9 +7,63 @@ here). Module `mods/defend_position_module.hpp`, toggle `defend_position`, stats
 `research/tests/test_filemod.py`.
 
 ## Current design (2026-12-07). Sections further down that disagree are history.
-One button, "Defend position" (special panel slot 2,2, entity `defend_zone`): hold this area.
+One button, "Fortify position" (special panel slot 2,2, action `defend_position`; the code keeps the
+name "defend"): the selected men fortify the ground they stand on. A toggle: pressed again for men
+who are all defending, it ends their defence.
 
-### The gesture and the ring
+### The button and the toggle (owner, 2026-12-07: "toggle from current positions instead of a circle and range")
+- The action is a file of its own, `interface/action/defend_position.set`: `{NotifySelect}`,
+  `{button}`, `{Key}`, nothing else. Any `.set` there that is not `fortify` becomes a plain
+  `Interface::Action::eCustom` (0x890 bytes, ctor `0xB7D910`, vtable `0x1143650`), named after the file
+  (name object at `action+0x400`, its text an inline string at `action+0x440`, size `+0x450`).
+- A press of a `{NotifySelect}` action's button: `0xB1B130(controller=[0x15CBF08], action)` stores the
+  action at `controller+0x3F8` and sends an `Interface::eControl` command; its handler `0xB9B4C0` calls
+  slot 19 of the action, for eCustom `0xB7E7B0(action, std::vector<actor*>* selection)`. The game
+  runs the action's `{instant}` list there, for a lone able actor only. Without `{NotifySelect}` a
+  press only arms the action.
+- The DLL detours `0xB7E7B0` (`tactical_infantry::pressed`; the function sits in nine vtables, so the
+  action is told by its name). For our action the game's handler is skipped and the button is put back
+  as the game does after an instant action that ran: `0xB1B330(controller, action)`; left armed, a
+  ground click would give the men an empty custom order. Seen in game: one call a press, the reset works.
+- The vector holds ONE actor when several men are selected (sixteen selected, one handed over): the
+  game merges a selection into one temporary squad and lists only its leader. Static study: the
+  selection is `sel = [controller+0xD8]` (`SceneEditor::eSelectionActor`, vtable `0x1134538`), entries
+  of 0x10 bytes at `sel+8..+0x10`, the actor first; the game's own helpers expand a lone leader
+  (`0x91B2E0`) to his group's members (`[brain+0x100]+0x80..+0x88`, leader `+0xA8`, filter `0x947880`)
+  in `0xB90C40`. The DLL takes the player's soldiers sharing his `brain+0x100`, which is that group.
+- The group is capped at 12 by the game: a man is added (`0x949100`) only while it has fewer (four
+  sites, `0xB1AA91`, `0xB1ABD2`, `0xB1ACCC`, `0xB1AEE3`). So of sixteen selected men twelve get any
+  order, a plain move included (seen in game), and Fortify takes the same twelve.
+- The press is kept (men as identities) and answered on the simulation thread at the next tick
+  (`take_presses`, `detail::toggle`). Which thread the game's handler runs on is not known.
+- Centre: the mean position of the men. Area: `policy::area_radius` (118 m2 a man: 17.3 m for eight).
+  Front: the sum of the men's headings (`actor+0x50`, their own +X axis; spawned with yaw 90 they
+  read (0 1)); under 0.35 of its full length there is no front and the defence is all-round
+  (`policy::common_facing`). The enemy the men are engaging no longer sets the front (owner: "the way
+  the squad is already facing").
+- A man already at a cover place the plan would use (within 1.2 m; screened from the threat, no bare
+  hiding place outdoors: hook `at_cover`, the survey's own test) KEEPS HIS PLACE (owner, 2026-12-07,
+  for men put in cover with the game's right-click drag). His post has `stays`: no order, no other
+  cover looked for, "stays in his cover" in the log, then holding like the rest. `policy::plan` takes
+  those places first (`held`): the others keep 5 m / the plan's spacing from them and stay behind the
+  foremost of them. Seen in game (sandbag scene, after a right-drag at the bags): `stayed=1`, that man
+  got no order and was in position where he stood; the other seven were each placed once. The game's
+  drag itself put only one man at the bags (it is a formation order), so more than one kept man is
+  untested. The first test, with "any cover place" as the rule, kept men standing in a wheat field.
+- The press ends the defence when MORE THAN HALF of the men are defending (a man down or sent off since
+  must not turn the press into a new defence). The press is ignored by the DLL when the module is off.
+- Switched off: the man stands up, is taken off Hold Position if he is on it (also when he was on it
+  before the defence: not told apart) and his post ends.
+- No on/off look on the button yet. Researched, not built: the panel's `{condition}` words are a fixed
+  list (evaluator `0xB5A7A0`; unknown words pass), the button widget has a checked byte (`+0x178`,
+  set by `PanelControl::eCommand` update `0xB5EB00` to "this action is armed"). Two actions in one
+  slot with a detour on `0xB5A7A0`, or a detour on `0xB5EB00` that sets the checked byte.
+- First run (sandbag scene, eight men, facing the bags): 35 cover places, four men behind the bags
+  5 m apart, four in the open behind them, three foxholes after a minute; second press: `DEFEND-END
+  men=8`, all eight released in the same tick.
+
+### The gesture and the ring (no longer Fortify's input; parked in `mods/area_marker.hpp` and
+### `filemod/src/area_marker/` for a later order that sends men somewhere)
 - Press at the centre and drag: the ring grows with its edge under the cursor and stays that size. The
   drag direction is where the enemy is expected. A plain click places the 5 m ring; size and direction
   are then worked out by the DLL (area by headcount, 14 m2 a man; direction = the enemy the men are

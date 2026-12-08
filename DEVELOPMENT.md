@@ -29,7 +29,7 @@ Every module in `mods/` must keep host and vanilla clients in sync:
 - **Host-only, serial main thread:** Check `!IsRemoteClient()`, `!Core::IsQuantWorkerThread()`, and live `Actor::eHumanBrain` / `Actor::eVehicleBrain` vtables (never `*Client` stubs or worker/render threads).
 - **Replicating outputs only:** Act through host brain policy fields, direct goals, or native orders/setters that emit wire commands under `IsHostEmit()`. Never write raw chassis, cover, position, bone, health, or ammo fields.
 - **Respect authority & RNG:** Bail on Direct Control, brain inhibition (`(brain+0x39C & 0x3F) != 0`), and manual chassis/weaponry flags. Never draw from engine RNG (`synced_global` or default thread RNG) or poll RNG-drawing helpers.
-- **Clean lifecycle:** Roll back partial hook staging in reverse order, drain all 81 active hooks (one coordinator, 23 combat, 48 infantry and nine tank hooks) cleanly via `runtime::global_inflight` in `ShutdownAndUnload`, release heap-backed state tables after unhook, and read/write optional `goh_ai.ini` and logs beside the loaded DLL (never hardcoded local paths).
+- **Clean lifecycle:** Roll back partial hook staging in reverse order, drain all 82 active hooks (one coordinator, 23 combat, 49 infantry and nine tank hooks) cleanly via `runtime::global_inflight` in `ShutdownAndUnload`, release heap-backed state tables after unhook, and read/write optional `goh_ai.ini` and logs beside the loaded DLL (never hardcoded local paths).
 
 ## Building, linting, and testing
 

@@ -1547,6 +1547,7 @@ struct Trampolines {
     Retreat retreat{};
     void (*set_follow)(Address, Byte){};
     Void commanded{};
+    void (*pressed)(Address, Address){};
 };
 inline Trampolines original{};
 #if defined(_MSC_VER)
@@ -1738,6 +1739,22 @@ inline void commanded(Address b) {
     if (on_command && accepting.load() && s::serial_thread())
         if (const Address actor = read<Address>(b, 0x38)) on_command(actor);
     original.commanded(b);
+}
+// 0xB7E7B0: slot 19 of Interface::Action::eCustom (and of eight classes derived from it). The game
+// runs it once for a press of a {NotifySelect} action's panel button, with the action and its vector of
+// the selected actors, to run the action's {instant} list on a lone actor. A feature may claim the press
+// of its own action: the game's handler is then skipped (our action has no such list) and the button is
+// put back as the game does after an instant action that ran (0xB1B330 on the controller at 0x15CBF08),
+// or it would stay armed as the cursor's action.
+inline bool (*on_press)(Address action, Address selection) = nullptr;
+inline void pressed(Address action, Address selection) {
+    Guard guard;
+    if (on_press && accepting.load() && s::host() && on_press(action, selection)) {
+        if (const Address controller = read<Address>(s::base, 0x15CBF08))
+            s::native<void (*)(Address, Address)>(0xB1B330)(controller, action);
+        return;
+    }
+    original.pressed(action, selection);
 }
 // The squad switches its members' follow flag on (after a leader change, when it stops); the soldier's
 // states then read the flag directly and walk him to the leader. A posted man is not switched on.
@@ -2041,7 +2058,7 @@ inline bool settle_after_quant(Address actor) {
            s::callback(actor, c.w) && settle_squad(c, place_soldier);
 }
 } // namespace detail
-inline constexpr unsigned hook_count = 17;
+inline constexpr unsigned hook_count = 18;
 template <class Create, class Remove>
 bool prepare_hooks(Address image, const char* sha, bool enable_prototype, Create create, Remove remove) {
     using namespace detail;
@@ -2064,7 +2081,7 @@ bool prepare_hooks(Address image, const char* sha, bool enable_prototype, Create
         !add(0x96D4C0, update, original.update) || !add(0x88CBC0, retreat, original.retreat) ||
         !add(0x964160, blocked, original.detour) || !add(0x96BF00, injury, original.injury) ||
         !add(0x968F20, idle, original.idle) || !add(0x91B360, set_follow, original.set_follow) ||
-        !add(0x91B620, commanded, original.commanded)) {
+        !add(0x91B620, commanded, original.commanded) || !add(0xB7E7B0, pressed, original.pressed)) {
         while (count)
             if (remove(staged[--count]) != 0) rollback_pending = true;
         if (!rollback_pending) original = {};
@@ -2089,6 +2106,7 @@ inline void after_hooks_removed() {
     detail::original = {};
     detail::keeps_place = nullptr;
     detail::on_command = nullptr;
+    detail::on_press = nullptr;
     detail::installed = detail::rollback_pending = false;
     detail::release_tables();
     detail::issued = 0;

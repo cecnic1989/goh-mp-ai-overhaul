@@ -1590,11 +1590,11 @@ class SweepTests(unittest.TestCase):
     def test_persistent_sweep_single_process_keep_open_reload_and_stop(self):
         base_rows, markers = e2e_fixture()
         ai_init = (
-            "=== goh_ai InitThread starting (81 hooks across 4 TUs; ini=loaded log=summary) ===\n"
+            "=== goh_ai InitThread starting (82 hooks across 4 TUs; ini=loaded log=summary) ===\n"
             f"PE SHA-256 verified: {m.SHA} (build 26734796)\n"
             "PE32+ live RTTI vtable audit: checked=38 matched=38 mismatched=0 missing=0\n"
             "Initial state: remote=0 hostEmit=0 clock=0 L=20.0 G=0.0001962\n"
-            "=== 81 hooks active (slot23=1 combat=23 infantry=48 tanks=9 runtime_allowed=1) ===\n"
+            "=== 82 hooks active (slot23=1 combat=23 infantry=49 tanks=9 runtime_allowed=1) ===\n"
         )
         trial_log = (
             f"Mod: activate mod ai_test_harness\n"

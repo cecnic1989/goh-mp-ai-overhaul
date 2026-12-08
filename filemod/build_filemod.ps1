@@ -1,7 +1,6 @@
 <#
 .SYNOPSIS
-  Builds the optional companion file mod "goh_ai_defend_ui": the Defend position button and its
-  marker.
+  Builds the optional companion file mod "goh_ai_defend_ui": the Fortify position button.
 .DESCRIPTION
   The DLL cannot add a button to the game's command panel; that takes game resource files. This script
   generates a small, separate file mod from the installed game's own files plus the sources in filemod/src,
@@ -14,11 +13,8 @@
     mod.info
     localizations/default/interface/text/goh_ai_defend.pot   button texts, from src
     resource/
-      interface/action/fortify.set               vanilla + src/fortify.append.set  (the action)
+      interface/action/defend_position.set       the action, from src (a plain button: nothing is placed)
       set/panel_control/right_special.set        vanilla + the button in a slot that infantry leave empty
-      set/breed/presets/perks/skills.inc         vanilla + the action in the basic fortification list
-      entity/service/pointer/defend_zone.def     the marker, from src (it shows the game's own selection
-                                                 ring); .mdl copied from medic_zone.mdl
       interface/scene/panel_control/defend_position_NN.tga   our icon, drawn by make_icon.ps1
 #>
 param(
@@ -89,23 +85,23 @@ function Assert-Balanced([string]$name, [string]$text) {
     if ($open -ne $close -or $po -ne $pc) { throw "$name is unbalanced: braces $open/$close, parentheses $po/$pc" }
 }
 
-# The button. Name = action, button and icon name; the entity is named in src/fortify.append.set.
+# The button. Name = action (the name of its file in src), button and icon name.
 # Slot: a slot of the "special" panel that is empty for infantry (column 2, row 2 holds nothing).
 # Anchor: the vanilla line the button is inserted next to.
 $buttons = @(
-    @{ Name = 'defend_position'; Slot = '2 2'; Note = 'Defend position marker'; Anchor = '; // empty {position 2 2}'; Before = $false }
+    @{ Name = 'defend_position'; Slot = '2 2'; Note = 'Fortify position'; Anchor = '; // empty {position 2 2}'; Before = $false }
 )
 
 # mod.info
-$info = "{mod`r`n`t{name `"AI Overhaul: Defend button`"}`r`n`t{desc `"Adds the Defend position button and marker used by the AI Overhaul DLL. Single-player only.`"}`r`n`t{minGameVersion `"any`"}`r`n`t{maxGameVersion `"any`"}`r`n}`r`n"
+$info = "{mod`r`n`t{name `"AI Overhaul: Fortify button`"}`r`n`t{desc `"Adds the Fortify position button used by the AI Overhaul DLL. Single-player only.`"}`r`n`t{minGameVersion `"any`"}`r`n`t{maxGameVersion `"any`"}`r`n}`r`n"
 [IO.File]::WriteAllBytes((Join-Path $Out 'mod.info'), $latin1.GetBytes($info))
 
-# 1. The action
-$fortify = $latin1.GetString((Read-PakBytes 'interface\interface.pak' 'action/fortify.set'))
-if (-not $fortify.EndsWith("`n")) { $fortify += "`r`n" }
-$fortify += Get-Crlf (Join-Path $src 'fortify.append.set')
-Assert-Balanced 'fortify.set' $fortify
-Write-Out 'interface\action\fortify.set' $latin1.GetBytes($fortify)
+# 1. The action: a file of its own, named after the action. No vanilla file is replaced for it.
+foreach ($b in $buttons) {
+    $text = Get-Crlf (Join-Path $src "$($b.Name).set")
+    Assert-Balanced "$($b.Name).set" $text
+    Write-Out "interface\action\$($b.Name).set" $latin1.GetBytes($text)
+}
 
 # 2. The button in the "special" panel
 $panel = $latin1.GetString((Read-PakBytes 'gamelogic.pak' 'set/panel_control/right_special.set'))
@@ -116,28 +112,12 @@ foreach ($b in $buttons) {
 Assert-Balanced 'right_special.set' $panel
 Write-Out 'set\panel_control\right_special.set' $latin1.GetBytes($panel)
 
-# 3. The abilities: every soldier using the basic "fortification" preset may place the marker
-$skills  = $latin1.GetString((Read-PakBytes 'gamelogic.pak' 'set/breed/presets/perks/skills.inc'))
-$ability = -join ($buttons | ForEach-Object { "`t`t{`"fortifications`" `"$($_.Name)`"}`t$marker`r`n" })
-$skills  = Add-AtLine $skills '{"fortifications" "medic_rally"}' $ability 'the fortification preset'
-Assert-Balanced 'skills.inc' $skills
-Write-Out 'set\breed\presets\perks\skills.inc' $latin1.GetBytes($skills)
-
-# 4. The marker entity (also its own cursor preview while placing). Its definition comes from src and
-#    shows the game's own selection ring; its skeleton is the vanilla medic zone's.
-foreach ($f in @('defend_zone.def')) {
-    $text = Get-Crlf (Join-Path $src $f)
-    Assert-Balanced $f $text
-    Write-Out "entity\service\pointer\$f" $latin1.GetBytes($text)
-}
-Write-Out 'entity\service\pointer\defend_zone.mdl' (Read-PakBytes 'entity\entity.pak' 'service/pointer/medic_zone.mdl')
-
-# 5. Button texts (tooltip, key-binding name). The game's texts are gettext files under localizations/.
+# 3. Button texts (tooltip, key-binding name). The game's texts are gettext files under localizations/.
 $potDir = Join-Path $Out 'localizations\default\interface\text'
 New-Item -ItemType Directory -Force $potDir | Out-Null
 [IO.File]::WriteAllText((Join-Path $potDir 'goh_ai_defend.pot'), ([IO.File]::ReadAllText((Join-Path $src 'goh_ai_defend.pot'), [Text.Encoding]::UTF8) -replace "`r?`n", "`n"), (New-Object Text.UTF8Encoding($false)))
 
-# 6. Our own icons, drawn by make_icon.ps1 on the button plate recovered from the stock panel icons.
+# 4. Our own icons, drawn by make_icon.ps1 on the button plate recovered from the stock panel icons.
 #    Set GOH_ICON_PREVIEW to a .png path to also get enlarged pictures of the four states
 $preview = $env:GOH_ICON_PREVIEW
 if ($preview) { $preview = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($preview) }

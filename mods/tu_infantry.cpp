@@ -2,12 +2,12 @@
 //   - Shared AI Support order guards (4 hooks)
 //   - Auto-Smoke + Auto-Medic (15 hooks)
 //   - Auto-Resupply (0 extra hooks)
-//   - Tactical Infantry Movement & Cover (17 hooks, four of them also serve Defend position)
+//   - Tactical Infantry Movement & Cover (18 hooks, four of them also serve Defend position)
 //   - Weapon swap (1 hook) and squad logistics (post-quant)
 //   - Crush scanner and root hazard arbitration (3 hooks)
 //   - Engine fixes (8 hooks) and lull reloading
 //   - Tactical Objectives: Pursue & Cap (0 extra hooks)
-//   - Defend position: player-placed defend markers send the selected men to posts (0 hooks)
+//   - Defend position ("Fortify position"): a button press makes the selected men defend where they stand (0 hooks)
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -59,7 +59,7 @@ bool stage_hooks(runtime::Address base, const char* sha, HookCreateFn create, Ho
     if (!g_TacticalOk) {
         log::write(log::Level::error, "ERROR: tactical_infantry::prepare_hooks failed");
     } else {
-        log::write(log::Level::summary, "Tactical Infantry 17 hooks staged cleanly");
+        log::write(log::Level::summary, "Tactical Infantry 18 hooks staged cleanly");
     }
 
     const bool fixes_ok = engine_fixes::prepare_hooks(base, sha, create, remove);
@@ -101,6 +101,18 @@ void on_hooks_enabled(runtime::Address base) {
         return at ? Role::at : mg ? Role::mg : sniper ? Role::sniper : smg ? Role::smg : Role::rifle;
     };
     defend_position::cover_order = tactical_infantry::defend_cover_order;
+    // A cover place the defence's plan can use: it screens a man there from the threat (all-round:
+    // from straight out of the centre) and is no bare hiding place outdoors. One test for the survey
+    // and for "he is in cover already".
+    static constexpr auto usable = [](const ai_support::World& w, const auto& d, ai_support::Vec3 here,
+                                      bool hiding_outdoors, ai_support::Vec3 centre, ai_support::Vec3 threat,
+                                      bool all_round) {
+        return !hiding_outdoors &&
+               tactical_infantry::defend_screened(
+                   d, all_round ? defend_position::policy::outward(centre, here,
+                                                                   defend_position::threat_range * w.length, threat)
+                                : threat);
+    };
     defend_position::survey = [](const ai_support::World& w, runtime::Address actor, ai_support::Vec3 centre,
                                  ai_support::Vec3 threat, bool all_round, float radius,
                                  defend_position::policy::Place* out, unsigned max) {
@@ -108,16 +120,20 @@ void on_hooks_enabled(runtime::Address base) {
         tactical_infantry::defend_places(
             w, actor, centre, radius, [&](const auto& d, auto at, bool hiding_outdoors) {
                 // Only what the plan can use is kept: in a town the unusable places would fill the list.
-                if (n == max || hiding_outdoors) return;
-                const ai_support::Vec3 here{at.x, at.y, centre.z};
-                const auto against =
-                    all_round ? defend_position::policy::outward(centre, here,
-                                                                 defend_position::threat_range * w.length, threat)
-                              : threat;
-                if (!tactical_infantry::defend_screened(d, against)) return;
+                if (n == max || !usable(w, d, {at.x, at.y, centre.z}, hiding_outdoors, centre, threat, all_round)) return;
                 out[n++] = {{at.x, at.y, centre.z}, runtime::read<int>(d.ptr(), 0), true};
             });
         return n;
+    };
+    defend_position::at_cover = [](const ai_support::World& w, runtime::Address actor, ai_support::Vec3 centre,
+                                   ai_support::Vec3 threat, bool all_round, float within) {
+        const auto here = ai_support::pos(actor);
+        bool found = false;
+        tactical_infantry::defend_places(w, actor, here, within, [&](const auto& d, auto at, bool hiding_outdoors) {
+            found = found || (std::hypot(at.x - here.x, at.y - here.y) <= within * w.length &&
+                              usable(w, d, {at.x, at.y, centre.z}, hiding_outdoors, centre, threat, all_round));
+        });
+        return found;
     };
     defend_position::next_shell = hit_the_dirt::detail::next_shell;
     // The module's tick does not run on a client or with the toggle off: no post is answered for then.
@@ -126,6 +142,10 @@ void on_hooks_enabled(runtime::Address base) {
                ai_support::host() && defend_position::keeps_place(actor);
     };
     tactical_infantry::detail::on_command = defend_position::on_command;
+    tactical_infantry::detail::on_press = [](runtime::Address action, runtime::Address selection) {
+        // Module off: the press is the game's, and nothing is kept for later.
+        return config::active().modules.defend_position && defend_position::pressed(action, selection);
+    };
     defend_position::armour_seen = tactical_infantry::defend_armour_seen;
     defend_position::fights_armour = close_grenade::holds_ranged_at;
     // The mod's errands: the medic's work, a resupply trip, ammunition or a bandage carried to a
@@ -144,7 +164,7 @@ void on_hooks_enabled(runtime::Address base) {
         if (const auto set = hit_the_dirt::detail::posture_setter(chassis)) set(chassis, to, 0);
     };
     // Only that the sighting is still in his own list. Not tactical_infantry's `target`: that one also
-    // asks for an un-ignored enemy in view, and the command that places the marker has just made the
+    // asks for an un-ignored enemy in view, and a player's command (seen with the old marker order) makes the
     // men ignore the enemies they were busy with; a man lying down often does not see his either.
     defend_position::engaged = [](runtime::Address actor, runtime::Address brain) -> runtime::Address {
         namespace pr = target_prio::detail;
@@ -242,7 +262,7 @@ void with_actor_quant(runtime::Address actor, ActorQuantNextFn next, void* ctx) 
     };
     if (!present()) return;
     if (config::active().modules.defend_position) {
-        // Shells and armour are on; [testing] defend_react in the INI chooses others for a test.
+        // Default 11: shells, armour and foxholes on. [testing] defend_react in the INI chooses others.
         const auto react = config::active().defend_react;
         defend_position::react_shells = react & 1;
         defend_position::react_armour = react & 2;

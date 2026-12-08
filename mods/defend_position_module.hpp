@@ -7,21 +7,20 @@
 #include <chrono>
 #include <cstring>
 #include <cmath>
+#include <mutex>
 
-// Defend position: the selected men hold a point. The companion file mod (filemod/) lets the player
-// place one marker entity, "defend_zone", with a click or a drag. This module finds new markers, reads
-// spot, the direction of the placing drag and the men who placed it. The marker is the centre of an
-// area sized by headcount (the ring shown, or wider for many men). A drag points at the
-// expected enemy; a click faces the enemy the men are engaging or, with none known, defends all round.
+// Fortify position (in the code: defend position): the selected men hold the ground they stand on.
+// The companion file mod (filemod/) adds a plain button, the action "defend_position"; the host hooks
+// the game's handler for such a press and hands the action and the selected men to `pressed`. The
+// middle of the men is the centre of an area sized by headcount, and the defence faces the way the
+// men are facing (all round if they face every way). Pressed again for men who are all defending
+// already, it ends their defence.
 // The men get staggered spots filling the area, by role (machine gun on the axis, anti-tank on a flank,
 // submachine guns forward, sniper back, medic in the middle). Each man takes cover
 // near his spot if there is any, or lies down, and is put on the game's Hold Position mode. From then on
 // he is a member of a standing defence: his place is remembered, but he is not held to it (the mod's
 // other infantry behaviour, the game and the player's orders all apply, and a man who leaves is let go).
-// Where a member is lost, the men beside that place look for better cover, one at a time. Medics stand
-// behind; other roles are not told apart yet. The marker's own +X axis points along the drag (the action's
-// Rotation -90), so the drag runs along (cos yaw, sin yaw) in the world. A plain click reads yaw -90 and
-// scale 1 (within float noise).
+// Where a member is lost, the men beside that place look for better cover, one at a time.
 // Only the local player's own selected men are ever moved. Build contract:
 // research/notes/defend-position-26734796.md.
 namespace goh::defend_position {
@@ -33,109 +32,21 @@ using s::read;
 using Clock = std::chrono::steady_clock;
 using Moment = Clock::time_point;
 
-// The marker entity's name, also its {props} tag (filemod/src/defend_zone.def).
-inline constexpr char marker_name[] = "defend_zone";
-inline bool is_marker(std::string_view entity_name) {
-    return entity_name == marker_name;
-}
-inline std::atomic<unsigned> stat_markers_seen{};
+// The name of the button's action (filemod/src/defend_position.set: the file's name).
+inline constexpr char action_name[] = "defend_position";
+inline std::atomic<unsigned> stat_presses{};
 // The enemy a man is engaging, checked to be a sighting he still holds (the slot can hold a stale one).
 inline Address (*engaged)(Address actor, Address brain) = nullptr;
 
 namespace detail {
 inline Address scene{};
-inline Tick last_scan{};
-// Markers stay on the ground (nothing removes them yet), so this must hold a mission's worth.
-inline std::array<s::Identity, 512> known{};
-inline bool primed{}; // false until the first scan of a scene: markers found then are old ones
-inline unsigned known_count{};
-
-inline bool is_known(Address e) {
-    for (unsigned i = 0; i < known_count; ++i)
-        if (known[i].matches(e)) return true;
-    return false;
-}
+inline Tick last_time{};
 inline Address engaged_subject(Address actor, Address brain) {
     return !brain ? 0 : engaged ? engaged(actor, brain) : read<Address>(brain, 0x3b8);
 }
-// Makes room by forgetting markers that are gone. False when every remembered marker is still there:
-// further markers are then ignored rather than reported again on every scan.
-inline bool remember(const s::World& w, Address e) {
-    if (known_count == known.size()) {
-        unsigned kept = 0;
-        for (const auto& k : known)
-            if (s::resolve(w, k)) known[kept++] = k; // looked up in the scene: the pointer may be freed
-        known_count = kept;
-    }
-    if (known_count == known.size()) return false;
-    known[known_count++] = s::identity(e);
-    return true;
-}
-inline bool has_prop(Address e) {
-    const auto props = s::span(read<Address>(e, 0x548), 0x330);
-    return s::tag(props, marker_name);
-}
-// The player's own human soldiers, alive: returns the brain, or 0 for anything else.
-inline Address user_human(Address a) {
-    if (!(read<Byte>(a, 0x30) & 4) || s::dead_human(a)) return 0;
-    const auto brain = read<Address>(a, 0xdc8);
-    return brain && read<Address>(brain, 0x38) == a && (read<unsigned>(brain, 0x398) & 3) == 1 ? brain : 0;
-}
 } // namespace detail
 
-// The radius of the ring the marker shows on the ground, in metres (filemod/src/defend_zone.def).
-inline constexpr float ring_metres = 5.f;
-
-// The drag that placed the marker also scales it (action keyword ScaleFromSize: one unit of scale for
-// every ring_metres of drag). The scale is not in the entity's own transform; it shows in the world
-// bounding box of its placement volume, reached through the pointer at +0x5A8 (min at +8, max at +0x14).
-// Unturned, that box is a square of box_side * scale + box_margin (measured in game against markers
-// clicked at both ends of the drags, with sides of 364 and 200: within 1 percent each time). A drag
-// shorter than ring_metres gives a scale below 1.
-// Returns 1 for an undragged marker, 0 if unreadable.
-inline constexpr float box_side = 200.f; // filemod/src/defend_zone.def; research/tests/test_filemod.py checks it
-inline constexpr float box_margin = 20.f;
-inline float drag_scale(Address e, float yaw_rad) {
-    const auto box = read<Address>(e, 0x5A8);
-    if (!runtime::is_plausible_ptr(box)) return 0.f;
-    const auto lo = read<s::Vec3>(box, 0x08), hi = read<s::Vec3>(box, 0x14);
-    const auto p = s::pos(e);
-    const float wx = hi.x - lo.x, wy = hi.y - lo.y;
-    const float turn = std::fabs(std::cos(yaw_rad)) + std::fabs(std::sin(yaw_rad));
-    const bool inside = p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y;
-    if (!auto_smoke::finite(lo) || !auto_smoke::finite(hi) || !(wx > 0.f) || !(wy > 0.f) || !inside ||
-        std::fabs(wx - wy) > .02f * wx)
-        return 0.f;
-    const float scale = (wx / turn - box_margin) / box_side;
-    return scale > 0.f ? scale : 0.f;
-}
-
-// Who placed a marker: the men selected when it is first seen. Measured in game: selecting men puts them
-// all into one group (brain+0x100, also when they come from several squads) and native 0x91B190 is true
-// for one of them. So the placers are every player soldier sharing a group with a flagged one.
-struct Placers {
-    std::array<Address, 4> groups{};
-    unsigned group_count{}, men{};
-    bool has(Address group) const {
-        return std::find(groups.begin(), groups.begin() + group_count, group) != groups.begin() + group_count;
-    }
-};
-inline Placers placers(const s::World& w) {
-    Placers p;
-    s::actors(w, [&](Address a) {
-        const auto brain = detail::user_human(a);
-        if (!brain || !s::native<s::Test>(0x91B190)(brain)) return;
-        const auto group = read<Address>(brain, 0x100);
-        if (group && !p.has(group) && p.group_count < p.groups.size()) p.groups[p.group_count++] = group;
-    });
-    if (p.group_count)
-        s::actors(w, [&](Address a) {
-            if (const auto brain = detail::user_human(a); brain && p.has(read<Address>(brain, 0x100))) ++p.men;
-        });
-    return p;
-}
-
-// ---- The placers walk to posts spread over the area to hold.
+// ---- The men walk to posts spread over the area to hold.
 
 namespace policy {
 using s::Vec3;
@@ -151,22 +62,20 @@ inline Vec3 area_spot(Vec3 centre, float radius, unsigned i, unsigned n, float p
     const float a = phase + golden * static_cast<float>(i);
     return {centre.x + r * std::cos(a), centre.y + r * std::sin(a), centre.z};
 }
-// The area to hold: the ring the player dragged, or for a click wider at `room` square metres a man.
+// The area to hold: `room` square metres a man, never less than `area_least` metres across the middle.
 inline constexpr float room = 118.f; // men in the open about 10 m apart
+inline constexpr float area_least = 5.f;
 inline float area_radius(unsigned men, float metre) {
-    return std::max(ring_metres, std::sqrt(static_cast<float>(men) * room / (turn / 2))) * metre;
+    return std::max(area_least, std::sqrt(static_cast<float>(men) * room / (turn / 2))) * metre;
 }
-// A dragged ring is kept as drawn, down to the ring a click shows (ring_least) and to `packed` square
-// metres a man (men about 7.5 m apart): 9 m for four men, 13 m for eight, 16 m for twelve, 18 m for
-// sixteen. A short drag only to set the facing must not bunch the squad up for one shell.
-inline constexpr float ring_least = ring_metres, packed = 66.f;
-inline float ring_floor(unsigned men, float metre) {
-    return std::max(ring_least, std::sqrt(static_cast<float>(men) * packed / (turn / 2))) * metre;
-}
-// A click on the ground the men already stand on, with no enemy known, has no front: the defence is
-// all-round. `off`: from the middle of the men to the click; `spread`: how far they stand from their middle.
-inline bool has_front(float off, float spread, float metre) {
-    return off > std::max(3.f * metre, spread);
+// The way the men face, as one direction: the sum of their unit headings. Men facing every way have no
+// front (the sum is shorter than `agree` of its greatest length): an all-round defence, {}.
+inline constexpr float agree = .35f;
+inline Vec3 common_facing(const Vec3* headings, unsigned n) {
+    float x = 0, y = 0;
+    for (unsigned i = 0; i < n; ++i) x += headings[i].x, y += headings[i].y;
+    const float len = std::hypot(x, y);
+    return n && len >= agree * static_cast<float>(n) ? Vec3{x / len, y / len, 0} : Vec3{};
 }
 // All-round, every place is judged against an enemy straight out from the centre through it.
 inline Vec3 outward(Vec3 centre, Vec3 at, float distance, Vec3 otherwise) {
@@ -200,13 +109,15 @@ inline constexpr float reach_most = 20.f; // how far from the centre the plan ma
 inline constexpr float view_ranges[]{40.f, 80.f, 120.f};
 inline constexpr float view_eye = .9f, view_mark = 1.f;
 inline constexpr unsigned view_enough = 2;
-// `cover_within`: cover may be taken this far from the centre (a click lets the plan look further out
-// for it); the men in the open always lie inside `radius`.
+// `cover_within`: cover may be taken this far from the centre (the plan looks further out
+// for it when the area holds too little); the men in the open always lie inside `radius`.
 // `sees(at)`: can a man in the open at `at` see towards the enemy? A spot that does is preferred, down
 // to three quarters of the spacing; a cover place is not asked (its object stands in the way by design).
+// `held`: the first so many of `out` are given, the places of men who are in cover already and stay
+// there. The rest of the `n` are planned around them, as around any man in cover.
 template <class Sees>
 inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, unsigned count, unsigned n,
-                 float metre, Planned* out, float cover_within, Sees sees) {
+                 float metre, Planned* out, float cover_within, Sees sees, unsigned held = 0) {
     cover_within = std::max(radius, cover_within);
     const auto clear = [&](Vec3 at, unsigned made) {
         for (unsigned i = 0; i < made; ++i)
@@ -222,9 +133,12 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
     const Vec3 across{-facing.y, facing.x, 0};
     const auto forward = [&](Vec3 at) { return (at.x - centre.x) * facing.x + (at.y - centre.y) * facing.y; };
     const auto sideways = [&](Vec3 at) { return (at.x - centre.x) * across.x + (at.y - centre.y) * across.y; };
-    unsigned made = 0;
+    unsigned made = std::min(held, n);
     float line = 0; // the foremost cover in use inside the area
     bool lined = false;
+    for (unsigned i = 0; i < made; ++i)
+        if (std::hypot(out[i].at.x - centre.x, out[i].at.y - centre.y) <= radius)
+            line = lined ? std::max(line, forward(out[i].at)) : forward(out[i].at), lined = true;
     while (made < n) {
         const Place* best = nullptr;
         float best_d = 0;
@@ -245,7 +159,7 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
         }
         if (all) return;
     }
-    // Nobody is placed outside the area: it is the ring the player drew. And nobody in front of a man
+    // Nobody is placed outside the area: it is the squad's ground. And nobody in front of a man
     // in cover, in his line of fire (`lane` to either side); behind the foremost cover is the rule.
     const unsigned covers = made;
     const auto masks = [&](Vec3 at) {
@@ -259,7 +173,7 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
     const bool rows = front && lined;
     // One spacing for the whole plan, the widest at which all the men fit: rows behind the cover line
     // first (the first a full spacing behind it), then the free spots of a fine even spread that are in
-    // nobody's line of fire. Only a ring too small for that brings the men closer together. Spots a man
+    // nobody's line of fire. Only an area too small for that brings the men closer together. Spots a man
     // can see from come first: every man on one at the full spacing or at three quarters of it; failing
     // that, as many as there are, and the rest of the men wherever there is room.
     const auto fill = [&](float tight, bool seeing) {
@@ -419,10 +333,13 @@ struct Post {
     s::Vec3 danger{};  // in a refuge: where the armour was that he hid from
     bool prone{};     // the defence put him prone
     bool lifted{};    // the defence took him off Hold Position for the walk to his place (a man posted in the open)
-    bool commanded{}; // the player gave him a command since the marker was placed
+    bool commanded{}; // the player gave him a command since the defence began
+    bool stood_down{}; // the player switched the defence off for him
+    bool stays{};      // he was in cover when the defence began and has not been looked at yet: he is left as he is
     bool needs_hold{}; // he arrived busy: Hold Position is still to be set, once, when he is idle
     bool shifting{}; // this walk takes him away from a place where a man was lost
     Tick looked{};   // when he last looked for a better place; 0 = never
+    Tick no_refuge{}; // when a search for cover from armour last found nothing; 0 = never
     policy::Refuge refuge{}; // why he left his place for a refuge, while he is going to or in one
     Tick quiet{};            // sheltering: when the danger was last noticed
     Tick idle{};             // holding, away from his place: since when with nothing to do; 0 = not
@@ -448,6 +365,13 @@ inline unsigned (*survey)(const s::World&, Address actor, s::Vec3 centre, s::Vec
 // Set by the host module: from a crouching man's eyes at `at`, how many of policy::view_ranges along
 // `dir` (unit) are in plain view: no ground, building or vehicle in between. Unset: all of them.
 inline unsigned (*view)(const s::World&, Address actor, s::Vec3 at, s::Vec3 dir) = nullptr;
+// Set by the host module: is this man at a cover place the plan itself would use (same test as the
+// survey: it screens him from the threat, and is no bare hiding place outdoors), within `within`
+// metres of it? Such a man keeps his place when the defence begins: the player may have put him
+// there himself, with the game's own drag.
+inline bool (*at_cover)(const s::World&, Address actor, s::Vec3 centre, s::Vec3 threat, bool all_round,
+                        float within) = nullptr;
+inline constexpr float stays_within = 1.2f;
 // Set by the host module: hands over, one at a time, the heavy impacts that have landed since last asked.
 inline bool (*next_shell)(s::Vec3& where) = nullptr;
 // Set by the host module: the nearest enemy armoured vehicle this man sees within `radius`.
@@ -472,19 +396,16 @@ inline void (*crouch)(Address actor) = nullptr;   // up on one knee, behind his 
 
 namespace detail {
 inline constexpr unsigned max_men = 32;
-// A post is made up to half a second of game time after its marker was placed (longer in real time
-// when the game is paused or slowed). The men the player has commanded in between, while a marker
-// lay there that no post has been made for yet: their order came after the marker and stands.
-inline std::array<Address, 128> ordered_since{};
-inline unsigned ordered_count{};
-inline Moment marker_looked{};
-inline bool marker_waiting{};
+// Presses of the button, waiting for the game's own thread: the men selected at each.
+struct Press {
+    std::array<s::Identity, max_men> men{};
+    unsigned n{};
+};
+inline std::array<Press, 4> presses{};
+inline std::atomic<unsigned> press_count{}; // written under presses_busy; read bare to skip the lock
+inline std::mutex presses_mutex;
 inline bool tent_made{};  // a medic tent has been started,
 inline s::Vec3 tent_for{}; // for the defence with this centre: it gets no second one
-inline bool ordered(Address actor) {
-    return std::find(ordered_since.begin(), ordered_since.begin() + ordered_count, actor) !=
-           ordered_since.begin() + ordered_count;
-}
 inline std::array<Post, 64> posts{};
 inline unsigned post_count{};
 
@@ -493,7 +414,7 @@ inline Post* post_of(Address actor) {
         if (posts[i].man.matches(actor)) return &posts[i];
     return nullptr;
 }
-inline bool near_xy(s::Vec3 a, s::Vec3 b, float radius) { // posts carry the marker's height, not the ground's
+inline bool near_xy(s::Vec3 a, s::Vec3 b, float radius) { // posts carry the men's mean height, not the ground's
     return (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) <= radius * radius;
 }
 inline void drop(Post* p) {
@@ -617,79 +538,38 @@ inline bool permit(const s::World&, Address actor, Address order) {
     const auto* p = post_of(actor);
     return p && p->order.get() == order;
 }
-// Gives every placer a post for this marker. The nearest free man takes each spot in turn.
-inline void assign(const s::World& w, Address e) {
-    const Placers by = placers(w);
-    const unsigned local = s::live_runtime(w) ? read<Byte>(w.base, runtime::table().glob.local_player) : 0u;
-    std::array<Address, max_men> men{};
-    unsigned n = 0;
-    s::Vec3 enemy{};
-    unsigned sightings = 0;
-    if (by.group_count)
-        s::actors(w, [&](Address a) {
-            const auto brain = user_human(a);
-            if (!brain || !by.has(read<Address>(brain, 0x100)) || n == men.size()) return;
-            if (s::live_runtime(w) && s::owner(a) != local) return;
-            men[n++] = a;
-            if (const auto target = detail::engaged_subject(a, brain)) { // the enemy this man is engaging
-                const auto at = read<std::array<float, 2>>(target, 0x28);
-                if (std::isfinite(at[0]) && std::isfinite(at[1]) && (at[0] != 0.f || at[1] != 0.f)) {
-                    enemy = {enemy.x + at[0], enemy.y + at[1], 0};
-                    ++sightings;
-                }
-            }
-        });
-    if (!n) {
-        log::write(log::Level::verbose, "DEFEND-ASSIGN nobody selected");
-        return;
-    }
+// Gives every one of these men a post: the defence of the ground they stand on.
+inline void assign(const s::World& w, const Address* men, unsigned n) {
+    unsigned sightings = 0; // for the log: how many of them are engaging an enemy
+    for (unsigned i = 0; i < n; ++i) sightings += detail::engaged_subject(men[i], read<Address>(men[i], 0xdc8)) != 0;
     using policy::Role;
     std::array<Role, max_men> roles{};
     std::array<bool, max_men> placed{};
-    s::Vec3 from{};
+    // The centre: the middle of the men. The front: the way they face.
+    s::Vec3 origin{};
+    std::array<s::Vec3, max_men> headings{};
     for (unsigned i = 0; i < n; ++i) {
         roles[i] = role_of ? role_of(men[i]) : Role::rifle;
         const auto at = s::pos(men[i]);
-        from = {from.x + at.x / static_cast<float>(n), from.y + at.y / static_cast<float>(n), 0};
+        origin = {origin.x + at.x / static_cast<float>(n), origin.y + at.y / static_cast<float>(n),
+                  origin.z + at.z / static_cast<float>(n)};
+        const auto ahead = read<std::array<float, 2>>(men[i], 0x50); // his own +X axis in the world
+        const float len = std::hypot(ahead[0], ahead[1]);
+        if (std::isfinite(len) && len > .5f) headings[i] = {ahead[0] / len, ahead[1] / len, 0};
     }
-    const auto m = read<std::array<float, 9>>(e, 0x50);
-    const float yaw = std::atan2(m[1], m[0]);
-    const s::Vec3 origin = s::pos(e), dir{std::cos(yaw), std::sin(yaw), 0};
     const float metre = w.length;
-    float spread = 0;
-    for (unsigned i = 0; i < n; ++i) {
-        const auto at = s::pos(men[i]);
-        spread = std::max(spread, std::hypot(at.x - from.x, at.y - from.y));
-    }
-    // A click leaves the action's own turn (a quarter turn back); a drag's turn snaps to 10 degrees. So
-    // a drag in exactly that one direction reads as a click.
-    const float scale = drag_scale(e, yaw);
-    const bool dragged = std::fabs(yaw + policy::turn / 4) > .09f || (scale > 0.f && std::fabs(scale - 1.f) > .02f);
-    // The ring the player dragged out is the area (its edge was under the cursor); a click leaves the
-    // size to the plan.
-    const bool sized = dragged && scale > 0.f;
-    const float radius = sized ? std::max(ring_metres * scale * metre, policy::ring_floor(n, metre))
-                               : policy::area_radius(n, metre);
-    // One threat direction for the whole position: where the drag points; for a click, the enemy the
-    // men are engaging; with none known, away from where the men are coming from.
+    const float radius = policy::area_radius(n, metre);
+    const s::Vec3 facing = policy::common_facing(headings.data(), n);
+    const bool has_facing = facing.x != 0.f || facing.y != 0.f;
     const auto towards = [&](s::Vec3 a, s::Vec3 b, s::Vec3 otherwise) {
         const float dx = b.x - a.x, dy = b.y - a.y, len = std::hypot(dx, dy);
         return len > metre ? s::Vec3{dx / len, dy / len, 0} : otherwise;
     };
-    if (sightings) enemy = {enemy.x / static_cast<float>(sightings), enemy.y / static_cast<float>(sightings), origin.z};
-    // A click on the ground the men stand on, with no enemy known, has no front: an all-round defence.
-    const bool has_facing =
-        dragged || sightings || policy::has_front(std::hypot(origin.x - from.x, origin.y - from.y), spread, metre);
-    const s::Vec3 facing = dragged      ? dir
-                           : sightings  ? towards(origin, enemy, dir)
-                           : has_facing ? towards(from, origin, dir)
-                                        : s::Vec3{};
-    // A drag is the player's word on where the enemy comes from, also when the men are fighting someone.
-    // All-round, each place has its own: straight out from the centre.
-    const s::Vec3 threat =
-        sightings && !dragged ? enemy : policy::along(origin, has_facing ? facing : dir, threat_range * metre);
-    // The plan: cover first. For a click it looks further out, step by step, while men are left without
-    // cover, and keeps a wider search only when it gives more men cover. A dragged ring is kept as drawn.
+    const s::Vec3 dir{1.f, 0, 0}; // all-round, for a spot at the very centre
+    // All-round, each place has its own threat: straight out from the centre.
+    const s::Vec3 threat = policy::along(origin, has_facing ? facing : dir, threat_range * metre);
+    // The plan: cover first. It looks further out, step by step, while men are left without cover, and
+    // keeps a wider search only when it gives more men cover.
     static std::array<policy::Place, 192> places;
     std::array<policy::Planned, max_men> planned{}, wider_plan{};
     std::array<bool, max_men> used{};
@@ -718,6 +598,15 @@ inline void assign(const s::World& w, Address e) {
         if (seen_count < seen.size()) seen[seen_count++] = {at, ok};
         return ok;
     };
+    // The men who are in cover already stay where they are: the plan begins with their places.
+    std::array<unsigned, max_men> stays{};
+    unsigned held = 0;
+    for (unsigned i = 0; i < n && at_cover && s::live_runtime(w); ++i)
+        if (s::autonomous(men[i], false) && at_cover(w, men[i], origin, threat, !has_facing, stays_within)) {
+            const auto at = s::pos(men[i]);
+            wider_plan[held] = {{at.x, at.y, origin.z}, true};
+            stays[held++] = i;
+        }
     unsigned found = 0, covered = 0;
     float reach = radius;
     for (const float wider : {1.f, 1.5f, 2.f}) {
@@ -726,11 +615,11 @@ inline void assign(const s::World& w, Address e) {
                                   ? survey(w, scout, origin, threat, !has_facing, out / metre, places.data(),
                                            static_cast<unsigned>(places.size()))
                                   : 0;
-        policy::plan(origin, radius, facing, places.data(), seen_places, n, metre, wider_plan.data(), out, sees);
+        policy::plan(origin, radius, facing, places.data(), seen_places, n, metre, wider_plan.data(), out, sees, held);
         unsigned in_cover = 0;
         for (unsigned i = 0; i < n; ++i) in_cover += wider_plan[i].cover;
         if (wider == 1.f || in_cover > covered) planned = wider_plan, reach = out, found = seen_places, covered = in_cover;
-        if (sized || covered == n || !survey || out >= policy::reach_most * metre) break;
+        if (covered == n || !survey || out >= policy::reach_most * metre) break;
     }
     unsigned covers = 0;
     const auto post_at = [&](unsigned man, unsigned spot) {
@@ -750,21 +639,21 @@ inline void assign(const s::World& w, Address e) {
         post.threat = has_facing ? threat : policy::outward(origin, post.spot, threat_range * metre, threat);
         post.fights_armour = roles[man] == Role::at;
         post.since = w.now;
-        // Placing the marker gives the men no command (measured in game). One that reached him after
-        // the marker was placed is the player's later word, and stands.
-        post.commanded = ordered(men[man]);
         covers += post.cover;
         ++stat_posts;
         static constexpr const char* names[]{"rifle", "smg", "mg", "at", "sniper", "medic"};
-        log::write(log::Level::verbose, "DEFEND-ROLE man=%u %s %s spot=(%.0f %.0f) ordered_since=%u",
+        log::write(log::Level::verbose, "DEFEND-ROLE man=%u %s %s spot=(%.0f %.0f)",
                    read<unsigned>(men[man], 0xC0), names[static_cast<unsigned>(roles[man])],
-                   post.cover ? "cover" : "open", static_cast<double>(post.spot.x), static_cast<double>(post.spot.y),
-                   post.commanded ? 1u : 0u);
+                   post.cover ? "cover" : "open", static_cast<double>(post.spot.x), static_cast<double>(post.spot.y));
     };
+    for (unsigned i = 0; i < held; ++i) { // those in cover already: their own places, and no order
+        post_at(stays[i], i);
+        if (auto* p = post_of(men[stays[i]])) p->stays = true;
+    }
     // The specialists pick first, each the free position that suits him best.
     for (const Role role : policy::by_claim)
         for (unsigned k = 0; k < n; ++k) {
-            if (roles[k] != role) continue;
+            if (roles[k] != role || placed[k]) continue;
             unsigned best = n;
             float best_score = 0;
             for (unsigned i = 0; i < n; ++i) {
@@ -792,39 +681,61 @@ inline void assign(const s::World& w, Address e) {
     unsigned blind = 0; // men in the open who do not see towards the enemy from their spot
     for (unsigned i = 0; i < n; ++i) blind += !planned[i].cover && !sees(planned[i].at);
     log::write(log::Level::verbose,
-               "DEFEND-ASSIGN %s scale=%.2f men=%u radius=%.1f metre=%.2f centre=(%.0f %.0f) facing=(%.2f %.2f) "
-               "threat=(%.0f %.0f) places=%u cover=%u open=%u enemy_seen_by=%u spots_looked=%u blind=%u",
-               sized ? "sized" : dragged ? "dragged" : has_facing ? "clicked" : "all-round", static_cast<double>(scale), n, static_cast<double>(reach), static_cast<double>(metre),
+               "DEFEND-ASSIGN %s men=%u radius=%.1f metre=%.2f centre=(%.0f %.0f) facing=(%.2f %.2f) "
+               "threat=(%.0f %.0f) places=%u cover=%u open=%u enemy_seen_by=%u spots_looked=%u blind=%u stayed=%u",
+               has_facing ? "fronted" : "all-round", n, static_cast<double>(reach), static_cast<double>(metre),
                static_cast<double>(origin.x), static_cast<double>(origin.y), static_cast<double>(facing.x),
                static_cast<double>(facing.y), static_cast<double>(threat.x), static_cast<double>(threat.y), found,
-               covers, n - covers, sightings, seen_count, blind);
+               covers, n - covers, sightings, seen_count, blind, held);
 }
-inline void report(const s::World& w, Address e) {
-    const auto m = read<std::array<float, 12>>(e, 0x50); // 3x3 rotation, then the position (+0x74)
-    const float yaw = std::atan2(m[1], m[0]);
-    const bool live = s::live_runtime(w);
-    const Placers by = live ? placers(w) : Placers{};
-    const auto exts = s::span(read<Address>(e, 0x578), 0);
-    const long long ext_count =
-        exts.valid(sizeof(Address), 1024) ? static_cast<long long>((exts.end - exts.first) / sizeof(Address)) : -1;
-    const unsigned local_player = live ? read<Byte>(w.base, runtime::table().glob.local_player) : 0u;
-    log::write(log::Level::verbose,
-               "DEFEND-PROBE marker #%u ptr=0x%llx id=%u flags30=0x%02x flags38=0x%x yaw_deg=%.1f "
-               "m=[%.3f %.3f %.3f | %.3f %.3f %.3f | %.3f %.3f %.3f] pos=(%.1f %.1f %.1f) "
-               "prop=%d extenders=%lld placer_groups=%u placer_men=%u local_player=%u",
-               stat_markers_seen.load(), static_cast<unsigned long long>(e), read<unsigned>(e, 0xC0),
-               static_cast<unsigned>(read<Byte>(e, 0x30)), read<unsigned>(e, 0x38),
-               yaw * 57.29578f, m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11],
-               has_prop(e) ? 1 : 0, ext_count, by.group_count, by.men,
-               local_player);
+// The button was pressed for these men. More than half of them defending: their defence ends. Otherwise
+// they all start one, together, where they stand (a man who was in another defence leaves it).
+inline void toggle(const s::World& w, const Press& press) {
+    const unsigned local = s::live_runtime(w) ? read<Byte>(w.base, runtime::table().glob.local_player) : 0u;
+    std::array<Address, max_men> men{};
+    unsigned n = 0, defending = 0;
+    const auto add = [&](Address a) {
+        men[n++] = a;
+        const auto* p = post_of(a);
+        defending += p && !p->commanded && !p->stood_down;
+    };
+    for (unsigned i = 0; i < press.n; ++i)
+        if (const Address a = s::resolve(w, press.men[i]);
+            a && s::user_human(a) && (!s::live_runtime(w) || s::owner(a) == local))
+            add(a);
+    // The game hands over one man of a selection of several (measured: sixteen selected, one in the
+    // vector): it merges the selected men into one group (brain+0x100, at most twelve, also when they
+    // come from several squads) and lists its leader. As the game's own squad actions do (0xB90C40), a
+    // lone leader stands for his group: the others are the player's soldiers in it. A lone man who
+    // leads nobody is just himself.
+    if (n == 1 && s::live_runtime(w))
+        if (const Address group = read<Address>(read<Address>(men[0], 0xdc8), 0x100);
+            group && read<Address>(group, 0xa8) == men[0]) {
+            const Address first = men[0];
+            s::actors(w, [&](Address a) {
+                const Address brain = a != first ? s::user_human(a) : 0;
+                if (brain && read<Address>(brain, 0x100) == group && s::owner(a) == local && n < men.size()) add(a);
+            });
+        }
+    if (!n) {
+        log::write(log::Level::verbose, "DEFEND-ASSIGN nobody selected");
+        return;
+    }
+    // Most of them are defending: the press ends it. (Not "all": one of them may be down, or have
+    // been sent off with an order of his own since, and the press must still end it for the rest.)
+    if (defending * 2 > n) {
+        for (unsigned i = 0; i < n; ++i)
+            if (auto* p = post_of(men[i])) p->stood_down = true;
+        log::write(log::Level::verbose, "DEFEND-END men=%u", n);
+        return;
+    }
+    assign(w, men.data(), n);
 }
 } // namespace detail
 
 inline void reset() {
     detail::scene = 0;
-    detail::last_scan = 0;
-    detail::known_count = 0;
-    detail::primed = false;
+    detail::last_time = 0;
     for (unsigned i = 0; i < detail::post_count; ++i) detail::posts[i].order.abandon();
     detail::posts = {};
     detail::post_count = 0;
@@ -834,31 +745,60 @@ inline void reset() {
     detail::losses = {};
     detail::next_loss = 0;
     detail::last_sweep = detail::last_listen = 0;
-    detail::ordered_count = 0;
     detail::tent_made = false;
-    detail::marker_waiting = false;
-    detail::marker_looked = {};
-    stat_markers_seen = 0;
+    {
+        std::lock_guard<std::mutex> lock(detail::presses_mutex);
+        detail::press_count = 0;
+    }
+    stat_presses = 0;
 }
-// Finds markers not seen before and passes each to `found`. Scans at most twice a second of game time.
-template <class Found> inline void scan(const s::World& w, Found found) {
+// The game's handler for a press of a plain action button (hooked by the host: tactical_infantry::
+// pressed), on whatever thread the game runs it. `selection`: the game's vector of the selected actors.
+// True when the action is ours: the press is kept for the game's own thread, and the host then puts
+// the button back as the game does after an action that has run.
+inline bool pressed(Address action, Address selection) {
+    namespace d = detail;
+    if (!action || !selection || s::native_string(action + 0x440) != action_name) return false;
+    const auto list = s::span(selection, 0);
+    d::Press press{};
+    if (list.valid(sizeof(Address), 4096))
+        for (Address at = list.first; at != list.end && press.n < press.men.size(); at += sizeof(Address))
+            if (const Address a = read<Address>(at); a && s::live_entity(a)) press.men[press.n++] = s::identity(a);
+    {
+        std::lock_guard<std::mutex> lock(d::presses_mutex);
+        if (const unsigned k = d::press_count; press.n && k < d::presses.size())
+            d::presses[k] = press, d::press_count = k + 1;
+    }
+    ++stat_presses;
+    return true;
+}
+// A new scene, or time running backwards (a reload): every defence is forgotten. Then the presses
+// that have come in are answered.
+inline void take_presses(const s::World& w) {
     namespace d = detail;
     const auto current = s::entity_scene(w);
-    if (current != d::scene || w.now < d::last_scan) {
+    if (current != d::scene || w.now < d::last_time) {
         reset();
         d::scene = current;
     }
-    if (!current || w.now - d::last_scan < w.duration(.5f)) return;
-    d::last_scan = w.now;
-    s::entities(w, [&](Address e) {
-        if (!is_marker(s::native_string(e + 0xF0)) || d::is_known(e) || !d::remember(w, e)) return;
-        if (!d::primed) return; // there before a load or scene change: an old order, not a new one
-        ++stat_markers_seen;
-        found(e);
-    });
-    d::primed = true;
-    d::ordered_count = 0; // every marker has its posts now
-    d::marker_waiting = false;
+    d::last_time = w.now;
+    if (!current || !d::press_count.load(std::memory_order_relaxed)) return; // every actor, every tick: cheap
+    std::array<d::Press, 4> taken;
+    unsigned count = 0;
+    {
+        std::lock_guard<std::mutex> lock(d::presses_mutex);
+        count = d::press_count;
+        for (unsigned i = 0; i < count; ++i) taken[i] = d::presses[i];
+        d::press_count = 0;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        // Single-player only: on a multiplayer host the press may be another player's.
+        if (runtime::is_host_emit(s::base)) {
+            log::write(log::Level::summary, "Fortify position: ignored, it works in single-player only");
+            continue;
+        }
+        d::toggle(w, taken[i]);
+    }
 }
 // Call from the serial actor callback, for every actor.
 // For the game's idle regroup (see tactical_infantry::follower): a man holding a post, or sheltering
@@ -866,26 +806,13 @@ template <class Found> inline void scan(const s::World& w, Found found) {
 inline bool keeps_place(Address actor) {
     const auto* p = detail::post_of(actor);
     return p && (p->state == Post::State::holding || p->state == Post::State::sheltering || p->state == Post::State::building) &&
-           !p->commanded;
+           !p->commanded && !p->stood_down;
 }
 // A command of the player's reached the man (tactical_infantry::commanded): his post ends at his next
 // tick, and from this moment he follows his squad again.
 inline void on_command(Address actor) {
     namespace d = detail;
     if (auto* p = d::post_of(actor)) p->commanded = true;
-    // Is a marker lying there that the next look will make posts for? Looked up once for all the men
-    // of one command (they come in the same instant).
-    if (const auto now = Clock::now(); now - d::marker_looked > std::chrono::milliseconds(20)) {
-        d::marker_looked = now;
-        d::marker_waiting = false;
-        s::World w{};
-        if (d::primed && auto_smoke::world(s::base, w) && s::entity_scene(w) == d::scene)
-            s::entities(w, [&](Address e) {
-                d::marker_waiting = d::marker_waiting || (is_marker(s::native_string(e + 0xF0)) && !d::is_known(e));
-            });
-    }
-    if (d::marker_waiting && d::ordered_count < d::ordered_since.size() && !d::ordered(actor))
-        d::ordered_since[d::ordered_count++] = actor;
 }
 // The game's own building orders (interface/action/fortify.set), started for one man as the panel button
 // starts them: the same order object, so the game's price, tools and "may he build this" rules hold.
@@ -959,15 +886,7 @@ inline bool start(Address action, Address actor, s::Vec3 at, s::Vec3 towards) {
 } // namespace build
 inline void tick(const s::World& w, Address actor) {
     namespace d = detail;
-    scan(w, [&](Address e) {
-        if (log::enabled(log::Level::verbose)) d::report(w, e);
-        // Single-player only: on a multiplayer host nothing tells whose marker this is.
-        if (runtime::is_host_emit(s::base)) {
-            log::write(log::Level::summary, "Defend position: ignored, it works in single-player only");
-            return;
-        }
-        d::assign(w, e);
-    });
+    take_presses(w);
     if (!d::post_count) return;
     d::sweep(w);
     d::listen(w);
@@ -1039,6 +958,8 @@ inline void tick(const s::World& w, Address actor) {
     const auto take_refuge = [&](policy::Refuge why, s::Vec3 danger, float distance, const char* what) {
         if (!s::free_slot(actor) || !ours()) return false;
         const bool armour = why == policy::Refuge::armour;
+        // A search for cover from armour that found nothing is not repeated at once (a tank may stay for minutes).
+        if (armour && p->no_refuge && w.now - p->no_refuge < w.duration(3.f)) return false;
         // From armour: only to cover that shields from it, close by. Otherwise `distance` away.
         const s::Vec3 target = armour ? at : policy::refuge(at, danger, p->threat, distance * L);
         s::Vec3 found{};
@@ -1048,7 +969,10 @@ inline void tick(const s::World& w, Address actor) {
                                 ? cover_order(w, actor, target, danger, armour ? policy::armour_reach : policy::refuge_reach,
                                               d::taken, found, armour)
                                 : 0;
-        if (!job && armour) return false;
+        if (!job && armour) {
+            p->no_refuge = w.now;
+            return false;
+        }
         // Hold Position has an anchor he would walk back to: lifted only now that he has somewhere to go.
         if (s::live_runtime(w) && mode() == 1) set_mode(0);
         if (job) {
@@ -1075,10 +999,22 @@ inline void tick(const s::World& w, Address actor) {
             return take_refuge(policy::Refuge::armour, tank, policy::armour_back, "armour close, getting out of sight");
         return false;
     };
+    // On his belly by the defence's doing: laid down at his place, for shells, or in a refuge.
+    const auto down = [&] { return p->prone || p->ducked || p->state == Post::State::sheltering; };
+    // Switched off: he is his squad's again, on his feet and off the Hold Position the defence gave him.
+    if (p->stood_down) {
+        if (s::live_runtime(w) && ours()) {
+            if (down() && stand_up) stand_up(actor);
+            if (mode() == 1) set_mode(0);
+        }
+        p->lifted = false;
+        release("released: the defence was switched off");
+        return;
+    }
     // The player's order comes first.
     if (p->commanded) {
         // He goes as he would have without the defence: on his feet, not crawling.
-        if (p->prone && stand_up && s::live_runtime(w) && ours()) stand_up(actor);
+        if (down() && stand_up && s::live_runtime(w) && ours()) stand_up(actor);
         release("released: the player gave an order");
         return;
     }
@@ -1090,6 +1026,18 @@ inline void tick(const s::World& w, Address actor) {
     }
     switch (p->state) {
     case Post::State::pending:
+        if (p->stays) {
+            // In cover already: no walk, no other cover looked for. He is in position as he is. Once:
+            // a later return to his place is the ordinary walk to it.
+            p->stays = false;
+            p->goal = at;
+            p->in_cover = true;
+            p->cover_job = 0;
+            note("stays in his cover");
+            p->state = Post::State::moving; // with no order: taken as arrived at the next look
+            p->since = w.now;
+            break;
+        }
         if (s::free_slot(actor) && ours()) {
             // A man already on Hold Position (an earlier defence) would walk back to where it was set.
             if (s::live_runtime(w) && mode() == 1) set_mode(0), p->lifted = true;

@@ -3,17 +3,17 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 
 msgctxt "actionbar/defend_position"
-msgid "Defend position"
+msgid "Fortify position"
 msgstr ""
 
 msgctxt "actionbar/defend_position/usage"
-msgid "After clicking this button, click the spot to defend, or press there and drag towards where you expect the enemy. The selected squads take cover there, facing that way, and hold. With a plain click they face the enemy they know of, or defend all round."
+msgid "The selected squads fortify the ground they stand on: they spread out, take the cover around them, facing the way they face now, dig in and hold. Press again to end it. Any other order to a man also ends it for him."
 msgstr ""
 
 msgctxt "options/keys/actions/defend_position"
-msgid "Defend position"
+msgid "Fortify position"
 msgstr ""
 
 msgctxt "options/keys/actions/defend_position#desc"
-msgid "Place a position for the selected squads to defend"
+msgid "The selected squads fortify the ground they stand on (press again to end it)"
 msgstr ""

@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "filemod" / "build_filemod.ps1"
 DEFAULT_GAME = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Call to Arms - Gates of Hell")
 GAME = Path(os.environ.get("GOH_GAME_DIR", DEFAULT_GAME))
-BUTTONS = {"defend_position": ("defend_zone", "2 2")}   # action: entity, slot
+BUTTONS = {"defend_position": "2 2"}   # action: slot
 
 
 def vanilla(pak, entry):
@@ -63,45 +63,39 @@ class FileModTests(unittest.TestCase):
         self.assertRegex(info, r'\{name "[^"]+"\}')
         self.assertEqual(info.count("{"), info.count("}"))
 
-    def test_action_appended_to_vanilla(self):
-        base = vanilla("interface/interface.pak", "action/fortify.set")
-        built = self.read("interface/action/fortify.set")
-        self.assertTrue(built.startswith(base), "fortify.set must start with the unmodified vanilla file")
-        tail = strip_comments(built[len(base):])
-        for action, (entity, _) in BUTTONS.items():
-            self.assertRegex(tail, rf'\("defend_marker"\s+name\({action}\)\s+entity\({entity}\)')
-        self.assertIn('{Entity "%entity"}', tail)   # the marker is its own cursor preview
-        self.assertIn('{Key "actions/%name"}', tail)
-        self.assertIn("{AbleRotate}", tail)
-        # The marker's own +X then points along the drag: the DLL relies on it.
-        self.assertIn("{Rotation %rotation}", tail)
-        self.assertIn('{install "%entity" %rotation}', tail)
-        self.assertEqual(len(re.findall(r"rotation\(-90\.0\)", tail)), len(BUTTONS))
-        # The drag sizes the ring: 5 m of drag a unit of scale, the ring 5 m at scale 1 (the DLL's
-        # ring_metres), and the placement volume 200 a side (its box_side) so that the preview the game
-        # draws during the drag has the size the placed marker gets.
-        self.assertIn("{ScaleFromSize 5}", tail)
-        zone = strip_comments((REPO / "filemod" / "src" / "defend_zone.def").read_text(encoding="latin-1"))
-        self.assertIn("{Box 4 200 200}", zone)
-        module = (REPO / "mods" / "defend_position_module.hpp").read_text(encoding="utf-8")
-        self.assertIn("box_side = 200.f", module)
-        self.assertIn("ring_metres = 5.f", module)
-        self.assertNotIn("HideLdragArrow", tail, "the drag arrow is how the player sets a facing")
-        for a, b in ("{}", "()"):
-            self.assertEqual(tail.count(a), tail.count(b), f"unbalanced {a}{b} in the appended action")
+    def test_action_is_a_plain_button(self):
+        for action in BUTTONS:
+            text = strip_comments(self.read(f"interface/action/{action}.set"))
+            # NotifySelect: without it a press only arms the action and the DLL is never told.
+            self.assertIn("{NotifySelect}", text)
+            self.assertIn(f'{{button "{action}"}}', text)
+            self.assertIn(f'{{Key "actions/{action}"}}', text)
+            # Nothing is placed and nothing runs in the game itself: an {instant} list would run for a
+            # lone man only, and an unknown instruction name crashes the parser.
+            for word in ("Entity", "Cursor", "instant", "Instructions", "item"):
+                self.assertNotIn("{" + word, text)
+            self.assertEqual(text.count("{"), text.count("}"))
+            # The DLL knows the action by its name, which is the file's name.
+            module = (REPO / "mods" / "defend_position_module.hpp").read_text(encoding="utf-8")
+            self.assertIn(f'action_name[] = "{action}"', module)
 
     def test_action_name_is_new(self):
-        base = strip_comments(vanilla("interface/interface.pak", "action/fortify.set"))
+        with zipfile.ZipFile(GAME / "resource" / "interface" / "interface.pak") as z:
+            names = {Path(n).stem.lower() for n in z.namelist() if n.startswith("action/")}
         for action in BUTTONS:
-            self.assertNotIn(f"name({action})", base)
-        self.assertNotIn('"defend_marker"', base)
+            self.assertNotIn(action, names)
+            self.assertNotIn(f"name({action})", strip_comments(vanilla("interface/interface.pak", "action/fortify.set")))
+
+    def test_no_vanilla_action_file_is_replaced(self):
+        self.assertEqual(sorted(p.name for p in (self.res / "interface/action").iterdir()),
+                         sorted(f"{action}.set" for action in BUTTONS))
 
     def test_panel_buttons_use_slots_free_for_infantry(self):
         base = vanilla("gamelogic.pak", "set/panel_control/right_special.set")
         built = self.read("set/panel_control/right_special.set")
         self.assert_only_adds(base, built, expected_added=4 * len(BUTTONS))
         blocks = re.findall(r"\{(\w+)\s*\{(.*?)\}\s*(?:\{(.*?)\}\s*)?\}", strip_comments(base.split("{panel_control", 1)[1]))
-        for action, (_, slot) in BUTTONS.items():
+        for action, slot in BUTTONS.items():
             # No vanilla button in this slot may be shown for infantry.
             for name, first, second in blocks:
                 if f"position {slot}" in (first, second):
@@ -114,36 +108,16 @@ class FileModTests(unittest.TestCase):
         clean = strip_comments(built)
         self.assertEqual(clean.count("{"), clean.count("}"))
 
-    def test_ability_added_once_to_basic_preset(self):
-        base = vanilla("gamelogic.pak", "set/breed/presets/perks/skills.inc")
-        built = self.read("set/breed/presets/perks/skills.inc")
-        self.assert_only_adds(base, built, expected_added=len(BUTTONS))
-        preset = re.search(r'\(define "fortification"(.*?)\n\)', built, re.S)
-        self.assertIsNotNone(preset)
-        for action in BUTTONS:
-            self.assertEqual(built.count(f'"{action}"'), 1)
-            self.assertIn(f'{{"fortifications" "{action}"}}', preset[1])
-
-    def test_marker_entities(self):
-        folder = self.res / "entity/service/pointer"
-        for entity, _ in BUTTONS.values():
-            text = strip_comments(self.read(f"entity/service/pointer/{entity}.def"))
-            self.assertIn(f'{{Extension "{entity}.mdl"}}', text)
-            self.assertEqual(text.count("{"), text.count("}"))
-            # The vanilla medic zone's props and extender are hardcoded healing: a marker must not inherit them.
-            self.assertNotIn("medic_tent", text)
-            self.assertIn(f'{{props "{entity}"}}', text)
-            self.assertTrue((folder / f"{entity}.mdl").is_file(), entity)
-        # The ring on the ground is the game's own selection ring: no art of ours.
-        self.assertIn('{Sprite "selection_circle.ebm"', self.read("entity/service/pointer/defend_zone.def"))
-        with zipfile.ZipFile(GAME / "resource" / "entity" / "entity.pak") as z:
-            self.assertIn("service/pointer/selection_circle.ebm", z.namelist())
-
-    def test_entity_names_do_not_shadow_vanilla(self):
-        with zipfile.ZipFile(GAME / "resource" / "entity" / "entity.pak") as z:
-            names = {Path(n).stem.lower() for n in z.namelist() if n.lower().endswith(".def")}
-        for entity, _ in BUTTONS.values():
-            self.assertNotIn(entity, names)
+    def test_parked_marker_sources_are_kept(self):
+        parked = REPO / "filemod" / "src" / "area_marker"
+        zone = strip_comments((parked / "defend_zone.def").read_text(encoding="latin-1"))
+        # The DLL side (mods/area_marker.hpp) reads the drag from this volume: box_side.
+        self.assertIn("{Box 4 200 200}", zone)
+        self.assertNotIn("medic_tent", zone)
+        marker = (REPO / "mods" / "area_marker.hpp").read_text(encoding="utf-8")
+        self.assertIn("box_side = 200.f", marker)
+        self.assertIn("ring_metres = 5.f", marker)
+        self.assertIn("{ScaleFromSize 5}", strip_comments((parked / "fortify.append.set").read_text(encoding="latin-1")))
 
     def test_icons_follow_the_button_name(self):
         icons = sorted(p.name for p in (self.res / "interface/scene/panel_control").glob("*.tga"))
@@ -154,7 +128,7 @@ class FileModTests(unittest.TestCase):
 
     def test_nothing_else_is_shipped(self):
         shipped = sorted(p.relative_to(self.res).as_posix() for p in self.res.rglob("*") if p.is_file())
-        self.assertEqual(len(shipped), 9, shipped)
+        self.assertEqual(len(shipped), 6, shipped)
 
 
 if __name__ == "__main__":

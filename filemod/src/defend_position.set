@@ -1,0 +1,8 @@
+; [GOH-AI] Fortify position: a plain button. A press sends the game's own "action selected" command
+; (NotifySelect) with the selected men; the AI Overhaul DLL takes it from there. Nothing is placed,
+; no ground click, and there is no {instant} list: without the DLL the button does nothing.
+{action
+	{NotifySelect}
+	{button "defend_position"}
+	{Key "actions/defend_position"}
+}

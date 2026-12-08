@@ -87,7 +87,8 @@ inline void publish(const SignalDesc* desc, Address source, const s::Vec3* pos, 
     // Artillery impacts are published outside the serial section and with a smaller signal radius than
     // the blasts above (a 105 mm round: type 5, radius 200 units). Queue the bare position; nothing of
     // the game is read here. A full queue drops its oldest.
-    if (enabled() && desc && desc->type == 5 && pos && sim::finite(*pos) && desc->radius >= shell_signal) {
+    // Not tied to this module's switch: the queue's reader is the defence (wired in tu_infantry.cpp).
+    if (gate.active() && desc && desc->type == 5 && pos && sim::finite(*pos) && desc->radius >= shell_signal) {
         std::lock_guard<std::mutex> lock(mutex);
         shells[(shell_head + shell_count) % shells.size()] = {*pos, std::chrono::steady_clock::now()};
         if (shell_count == shells.size())

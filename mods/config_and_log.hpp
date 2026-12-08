@@ -116,7 +116,8 @@ struct Settings {
     bool hot_reload{false};
     std::uint32_t restart_seq{0};
     std::uint32_t quit_seq{0};
-    // Defend position reactions: 1 shells, 2 armour, 4 losses (still under test, so off).
+    // Defend position, a sum of: 1 shells, 2 armour, 4 losses (under test), 8 foxholes, 16 medic tent.
+    // Default 11: shells, armour and foxholes.
     std::uint32_t defend_react{11};
     std::string auto_mission;
     LogLevel log_level{LogLevel::summary};

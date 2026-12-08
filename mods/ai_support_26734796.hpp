@@ -137,6 +137,12 @@ inline bool dead_human(Address a) {
     const auto vitality = read<Address>(read<Address>(a, 0x578), 0x18);
     return vitality && (read<unsigned>(vitality, 0x174) & 1);
 }
+// The player's own human soldiers, alive: returns the brain, or 0 for anything else.
+inline Address user_human(Address a) {
+    if (!(read<Byte>(a, 0x30) & 4) || dead_human(a)) return 0;
+    const auto brain = read<Address>(a, 0xdc8);
+    return brain && read<Address>(brain, 0x38) == a && (read<unsigned>(brain, 0x398) & 3) == 1 ? brain : 0;
+}
 inline bool live_runtime(const World& w) {
     return w.base != 0 && actor_tls != TLS_OUT_OF_INDEXES;
 }

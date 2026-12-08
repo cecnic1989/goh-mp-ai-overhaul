@@ -1,4 +1,4 @@
-// Defend position: offline fixture for the marker scan, the drag length and the post policy.
+// Fortify (defend) position: offline fixture for the button press and the post policy.
 #include "../../mods/defend_position_module.hpp"
 #include <cassert>
 #include <cstdio>
@@ -11,99 +11,36 @@ namespace s = goh::ai_support;
 using goh::runtime::Address;
 
 namespace {
-struct Entity {
-    alignas(16) unsigned char bytes[0x600]{};
-    Entity(const char* name, unsigned id) {
-        bytes[0x30] = 1; // live, not an actor
-        std::memcpy(bytes + 0xC0, &id, sizeof id);
+// An action object as far as `pressed` reads it: the name, an inline native string at +0x440.
+struct Action {
+    alignas(16) unsigned char bytes[0x460]{};
+    explicit Action(const char* name) {
         const std::size_t len = std::strlen(name), cap = 15;
         assert(len <= cap);
-        std::memcpy(bytes + 0xF0, name, len); // short native string: text held inline
-        std::memcpy(bytes + 0x100, &len, sizeof len);
-        std::memcpy(bytes + 0x108, &cap, sizeof cap);
+        std::memcpy(bytes + 0x440, name, len);
+        std::memcpy(bytes + 0x450, &len, sizeof len);
+        std::memcpy(bytes + 0x458, &cap, sizeof cap);
     }
     Address ptr() const {
         return reinterpret_cast<Address>(bytes);
     }
 };
-struct Scene {
-    alignas(16) unsigned char bytes[0x80]{};
-    std::vector<Address> list;
-    std::vector<std::unique_ptr<Entity>> owned;
-    Address add(const char* name) {
-        owned.push_back(std::make_unique<Entity>(name, 100u + static_cast<unsigned>(owned.size())));
-        list.push_back(owned.back()->ptr());
-        const Address first = reinterpret_cast<Address>(list.data()), end = first + list.size() * sizeof(Address);
-        std::memcpy(bytes + 0x48, &first, sizeof first);
-        std::memcpy(bytes + 0x50, &end, sizeof end);
-        return owned.back()->ptr();
-    }
-    s::World world(std::uint32_t now) const {
-        return {0, reinterpret_cast<Address>(bytes), now, 1.f, 30.f}; // 30 ticks a second
-    }
-};
-unsigned found(const s::World& w) {
-    unsigned n = 0;
-    dp::scan(w, [&](Address) { ++n; });
-    return n;
-}
 } // namespace
 
 int main() {
     dp::reset();
-    Scene scene;
-    scene.add("sandbag");
-    assert(found(scene.world(100)) == 0);
-
-    // A new marker is reported once, and only after the half-second throttle has passed.
-    const Address first = scene.add("defend_zone");
-    assert(found(scene.world(105)) == 0);
-    assert(found(scene.world(115)) == 1 && dp::stat_markers_seen == 1);
-    assert(found(scene.world(200)) == 0);
-    scene.add("defend_zone"); // a second marker
-    assert(found(scene.world(250)) == 1);
-    assert(dp::is_marker("defend_zone") && !dp::is_marker("sandbag"));
-    scene.add("defend_zone_vis"); // a longer name is not the marker
-    assert(found(scene.world(300)) == 0);
-
-    // A marker that is no longer live is skipped; one that returns under a new id is new.
-    std::memset(reinterpret_cast<void*>(first + 0x30), 0, 1);
-    scene.add("defend_zone");
-    assert(found(scene.world(400)) == 1);
-
-    // More live markers than the table holds: the surplus is ignored, never reported again and again.
-    for (unsigned i = 0; i < 600; ++i)
-        scene.add("defend_zone");
-    assert(found(scene.world(500)) == 510); // 512 slots, two already taken by the live markers above
-    assert(found(scene.world(600)) == 0);
-    // When remembered markers disappear, their slots are reused for the ones that were waiting.
-    for (std::size_t i = 4; i < 8; ++i)
-        std::memset(reinterpret_cast<void*>(scene.list[i] + 0x30), 0, 1);
-    assert(found(scene.world(700)) == 4);
-
-    // A new scene and time running backwards (a reload) both start afresh, and the markers already on
-    // the ground then are old orders: remembered, never reported.
-    Scene small;
-    small.add("defend_zone");
-    assert(found(small.world(800)) == 0 && dp::stat_markers_seen == 0);
-    small.add("defend_zone");
-    assert(found(small.world(900)) == 1);
-    assert(found(small.world(10)) == 0); // reset, but 10 ticks is inside the first half second
-    assert(found(small.world(20)) == 0); // both are old now
-    small.add("defend_zone");
-    assert(found(small.world(40)) == 1);
-
-    // Game time standing at zero must not scan on every call.
-    dp::reset();
-    Scene paused;
-    unsigned at_zero = 0;
-    for (int i = 0; i < 5; ++i)
-        at_zero += found(paused.world(0));
-    assert(at_zero == 0);
-    assert(found(paused.world(15)) == 0);
-    paused.add("defend_zone");
-    assert(found(paused.world(30)) == 1);
-
+    { // only our own action's press is claimed; an empty selection is claimed and asks for nothing
+        const Action ours("defend_position"), other("engine_toggle");
+        struct {
+            Address first{}, end{};
+        } nobody;
+        assert(!dp::pressed(other.ptr(), reinterpret_cast<Address>(&nobody)) && dp::stat_presses == 0);
+        assert(dp::pressed(ours.ptr(), reinterpret_cast<Address>(&nobody)) && dp::stat_presses == 1);
+        assert(dp::detail::press_count == 0);
+        assert(!dp::pressed(0, reinterpret_cast<Address>(&nobody)) && !dp::pressed(ours.ptr(), 0));
+        dp::reset();
+        assert(dp::stat_presses == 0);
+    }
     { // where the posts go
         namespace p = dp::policy;
         const auto near_value = [](float a, float b) { return std::fabs(a - b) < .01f; };
@@ -237,10 +174,7 @@ int main() {
             const p::Vec3 centre{0, 0, 0}, north{0, 1.f, 0};
             const p::Place bag{{0, -80.f, 0}, 5, true}; // cover at the rear edge: no room behind it
             std::array<p::Planned, 8> out{};
-            const float ring = p::ring_floor(8, 20.f);
-            assert(near_value(p::ring_floor(1, 20.f), 5.f * 20.f)); // one man: the ring a click shows
-            assert(p::ring_floor(8, 20.f) > 12.5f * 20.f && p::ring_floor(8, 20.f) < p::area_radius(8, 20.f));
-            assert(near_value(p::ring_floor(16, 20.f), std::sqrt(16 * p::packed / 3.14159265f) * 20.f));
+            const float ring = 260.f; // 13 m
             p::plan(centre, ring, north, &bag, 1, 8, 20.f, out.data());
             assert(out[0].cover);
             for (unsigned i = 0; i < 8; ++i) {
@@ -256,8 +190,32 @@ int main() {
                     assert(std::hypot(out[i].at.x - out[j].at.x, out[i].at.y - out[j].at.y) >= 2.f * 20.f - .01f);
             }
         }
-        // a click among the men has no front; one beyond them has
-        assert(!p::has_front(40.f, 30.f, 20.f) && !p::has_front(100.f, 150.f, 20.f) && p::has_front(100.f, 30.f, 20.f));
+        { // men in cover already keep their places: the others are planned around them
+            const p::Vec3 centre{0, 0, 0}, north{0, 1.f, 0};
+            const p::Place bag{{0, 60.f, 0}, 5, true};
+            std::array<p::Planned, 4> out{};
+            out[0] = {{-100.f, 40.f, 0}, true}; // he lies at a fence, 5 m left of the centre
+            out[1] = {{20.f, 60.f, 0}, true};   // he is 1 m from the bag: nobody is sent to it
+            p::plan(centre, 300.f, north, &bag, 1, 4, 20.f, out.data(), 0.f, [](p::Vec3) { return true; }, 2);
+            assert(out[0].cover && out[0].at.x == -100.f && out[1].cover && out[1].at.x == 20.f);
+            for (unsigned i = 2; i < 4; ++i) {
+                assert(!out[i].cover && std::hypot(out[i].at.x, out[i].at.y) <= 300.f);
+                assert(out[i].at.y <= 60.f - 10.f * 20.f + .01f); // a full spacing behind the foremost of them
+                for (unsigned j = 0; j < i; ++j)
+                    assert(std::hypot(out[i].at.x - out[j].at.x, out[i].at.y - out[j].at.y) >= 10.f * 20.f - .01f);
+            }
+        }
+        { // the front is the way the men face; men facing every way have none
+            const p::Vec3 north{0, 1.f, 0}, east{1.f, 0, 0}, south{0, -1.f, 0}, west{-1.f, 0, 0};
+            const p::Vec3 same[]{north, north, north}, mixed[]{north, north, east}, around[]{north, east, south, west};
+            assert(near_value(p::common_facing(same, 3).y, 1.f) && near_value(p::common_facing(same, 3).x, 0.f));
+            const auto m = p::common_facing(mixed, 3);
+            assert(m.y > m.x && m.x > 0.f && near_value(std::hypot(m.x, m.y), 1.f));
+            const auto none = p::common_facing(around, 4);
+            assert(none.x == 0.f && none.y == 0.f && p::common_facing(same, 0).y == 0.f);
+            const p::Vec3 split[]{north, south, north}; // two against one: a third of the full length, under `agree`
+            assert(p::common_facing(split, 3).y == 0.f);
+        }
         { // all-round, a place is judged against an enemy straight out from the centre through it
             const auto t = p::outward({0, 0, 1.f}, {0, 50.f, 1.f}, 1200.f, {});
             assert(near_value(t.x, 0.f) && near_value(t.y, 1250.f));
