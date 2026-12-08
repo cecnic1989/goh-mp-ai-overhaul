@@ -348,6 +348,16 @@ shells fall.
   answered: the digging is parallel, one digger per needy man.
 - Not checked: the digger interrupted, a fight starting meanwhile, more needy men than diggers.
 
+### Off and on again keeps every man's place, 2026-12-08
+- Before: men in open spots (and men still digging) were planned afresh at the second press and
+  walked to new spots, digging again there. Now `detail::left` remembers each man's place when a
+  defence is switched off (10 min, he must still be within 3 m of it); `assign` keeps him there like
+  a man in cover (`stays`, "stays at his place"), with `built`/`undug` carried over. Cover that
+  `at_cover` finds again (a finished foxhole too) goes by that as before.
+- In game, sandbags, no enemy: off/on after 150 s: `stayed=8`, all "stays in his cover" (four in
+  foxholes); off/on after 40 s, mid-dig: `stayed=8`, three "stays at his place" while digging, the
+  medic too. Before the fix the same run gave `stayed=5` and three men sent to new spots.
+
 ### Fortify pressed while the squad walks (owner's question, 2026-12-08)
 - Measured: at the press every man's root order is already 0 (`brain+0xF0`), 2 s into a move
   order: the game ends the selection's orders when an action button is pressed. So the squad

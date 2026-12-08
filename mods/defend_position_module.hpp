@@ -181,7 +181,7 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
     float line = 0; // the foremost cover in use inside the area
     bool lined = false;
     for (unsigned i = 0; i < made; ++i)
-        if (from_centre(out[i].at) <= radius)
+        if (out[i].cover && from_centre(out[i].at) <= radius)
             line = lined ? std::max(line, forward(out[i].at)) : forward(out[i].at), lined = true;
     const auto open_place = [&](const Place& p) {
         return p.usable && from_centre(p.at) <= cover_within && clear(p.at, made);
@@ -475,6 +475,7 @@ struct Post {
     bool commanded{}; // the player gave him a command since the defence began
     bool stood_down{}; // the player switched the defence off for him
     bool stays{};      // he was in cover when the defence began and has not been looked at yet: he is left as he is
+    bool was_cover{}; // for `stays` and `kept`: the place he had when the defence began is cover
     bool kept{};       // he was in cover when the defence began and is sent to a better spot: he stays if he cannot go
     bool needs_hold{}; // he arrived busy: Hold Position is still to be set, once, when he is idle
     bool shifting{}; // this walk takes him away from a place where a man was lost
@@ -602,6 +603,24 @@ inline void drop(Post* p) {
     p->order.abandon();
     *p = posts[--post_count];
     posts[post_count] = {};
+}
+// The places of a defence that was switched off: a man still at his when the next one begins keeps it
+// (and is not asked to dig a second foxhole there). Cover `at_cover` finds again goes by that instead.
+struct Left {
+    decltype(Post::man) man{};
+    s::Vec3 at{};
+    Tick when{};
+    bool built{}, undug{}, live{};
+};
+inline std::array<Left, 32> left{};
+inline unsigned next_left{};
+inline constexpr float left_seconds = 600.f, left_within = 3.f;
+inline const Left* left_by(const s::World& w, Address man, s::Vec3 here) {
+    for (const auto& l : left)
+        if (l.live && l.man.matches(man) && w.now - l.when < w.duration(left_seconds) &&
+            near_xy(l.at, here, left_within * w.length))
+            return &l;
+    return nullptr;
 }
 // For cover_order: is this place within 1.2 m of another man's goal? `claimant` is the man asking.
 inline const Post* claimant{};
@@ -795,6 +814,7 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
     const auto sees = [&](s::Vec3 at) { return looks ? policy::view_worth(rays(at)) : 1u; };
     // The men who are in cover already stay where they are: the plan begins with their places.
     std::array<unsigned, max_men> stays{};
+    std::array<const Left*, max_men> was_left{}; // the open place he keeps, as the last defence left it
     unsigned held = 0;
     // What a man sees over (or through) a cover place; -1 for a kind that is not rated. Asked from just
     // beyond the cover; the rays still run towards the enemy.
@@ -816,11 +836,15 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
             stays[held++] = i;
             continue;
         }
-        if (!s::autonomous(men[i], false) ||
-            !policy::keeps_cover(roles[i], has_facing, (here.x - origin.x) * facing.x + (here.y - origin.y) * facing.y) ||
-            !at_cover(w, men[i], origin, threat, !has_facing, stays_within, place))
+        if (!policy::keeps_cover(roles[i], has_facing, (here.x - origin.x) * facing.x + (here.y - origin.y) * facing.y))
             continue;
-        wider_plan[held] = {place.at, true, rate(place)}; // the place, not where he stands beside it
+        // (A man still digging is not ours to order, and keeps the place he digs at all the same.)
+        if (s::autonomous(men[i], false) && at_cover(w, men[i], origin, threat, !has_facing, stays_within, place))
+            wider_plan[held] = {place.at, true, rate(place)}; // the place, not where he stands beside it
+        else if (const auto* was = left_by(w, men[i], here)) // his open place of the defence before this one
+            wider_plan[held] = {was->at, false}, was_left[i] = was;
+        else
+            continue;
         stays[held++] = i;
     }
     // The plan for the area itself first. Then twice more, looking further out: for cover (to
@@ -924,13 +948,20 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
             const unsigned better = vantage(role, planned[i].worth);
             if (better == n) continue;
             post_at(stays[i], better);
-            if (auto* p = post_of(men[stays[i]])) p->kept = true;
+            if (auto* p = post_of(men[stays[i]])) p->kept = true, p->was_cover = planned[i].cover;
             ++moved;
         }
     for (unsigned i = 0; i < held; ++i) {
         if (placed[stays[i]]) continue;
         post_at(stays[i], i);
-        if (auto* p = post_of(men[stays[i]])) p->stays = true;
+        if (auto* p = post_of(men[stays[i]])) {
+            p->stays = true;
+            p->was_cover = planned[i].cover;
+            if (const Left* was = was_left[stays[i]]) {
+                p->built = was->built, p->undug = was->undug;
+                if (p->built && !p->undug) p->hole_ready = w.now; // the foxhole he dug there, if it is done
+            }
+        }
     }
     // The specialists pick first, each the free position that suits him best.
     for (const Role role : policy::by_claim)
@@ -1041,6 +1072,8 @@ inline void reset() {
     detail::armour = {};
     detail::next_impact = detail::next_armour = 0;
     detail::losses = {};
+    detail::left = {};
+    detail::next_left = 0;
     detail::next_loss = 0;
     detail::last_sweep = detail::last_listen = 0;
     detail::tent_made = false;
@@ -1336,6 +1369,14 @@ inline void tick(const s::World& w, Address actor) {
             if (mode() == 1 && !p->held_before) set_mode(0);
         }
         p->lifted = false;
+        // His place is remembered for the next defence (in cover too: where `at_cover` does not find
+        // it again, a foxhole for one).
+        if ((p->state == Post::State::holding || p->state == Post::State::building) && !p->aloft) {
+            for (auto& l : d::left) // one place for a man: the newest
+                if (l.live && l.man.id == p->man.id && l.man.ptr == p->man.ptr) l.live = false;
+            d::left[d::next_left++ % d::left.size()] = {p->man, p->state == Post::State::holding ? p->goal : p->spot,
+                                                        w.now, p->built, p->undug, true};
+        }
         release("released: the defence was switched off");
         return;
     }
@@ -1360,9 +1401,9 @@ inline void tick(const s::World& w, Address actor) {
             p->stays = false;
             p->goal = at;
             p->aloft = seated(actor);
-            p->in_cover = true;
+            p->in_cover = p->was_cover; // or the open place he had in the defence before this one
             p->cover_job = 0;
-            note("stays in his cover");
+            note(p->was_cover ? "stays in his cover" : "stays at his place");
             p->state = Post::State::moving; // with no order: taken as arrived at the next look
             p->since = w.now;
             break;
@@ -1542,8 +1583,10 @@ inline void tick(const s::World& w, Address actor) {
         };
         // A neighbour has dug at his place: into it.
         // (Asked for some seconds: the digger may still be standing in it.)
-        if (p->hole_ready && (p->in_cover || w.now - p->hole_ready > w.duration(10.f))) p->hole_ready = 0;
-        if (p->hole_ready && s::live_runtime(w) && s::free_slot(actor) && ours()) {
+        if (p->hole_ready && p->in_cover) p->hole_ready = 0;
+        if (p->hole_ready && !(s::free_slot(actor) && ours())) {
+            p->hole_ready = w.now; // still at work on it himself: the seconds count from when he is free
+        } else if (p->hole_ready && s::live_runtime(w)) {
             s::Vec3 found{};
             if ((p->cover_job = d::find_cover(w, actor, p, 2.5f, found))) {
                 if (p->prone && stand_up) stand_up(actor);
@@ -1557,6 +1600,7 @@ inline void tick(const s::World& w, Address actor) {
                 walking("taking the foxhole dug for him");
                 break;
             }
+            if (w.now - p->hole_ready > w.duration(10.f)) p->hole_ready = 0;
         }
         if (!p->built && (dig_foxholes || raise_tent)) {
             if (calm()) {
