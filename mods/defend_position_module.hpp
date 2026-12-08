@@ -111,6 +111,9 @@ inline constexpr float gap = 2.f, lane = 2.f; // metres
 // foxhole there; owner 2026-12-08: fan out wider). Rows are staggered, so 13 m between rows keeps the 15 m. Men in cover: 5 m from one
 // another, so a wall holds a man every few places, not the whole squad shoulder to shoulder.
 inline constexpr float open_gap = 15.f, cover_gap = 5.f, behind = 13.f, abreast = 15.f;
+// EXPERIMENT: the shape of the men in the open. 0 the spread (the default), 1 a zigzag line, 2 a straight line.
+inline constexpr int open_shape = 0;
+inline constexpr float shape_gap = 8.f, shape_zig = 4.f; // metres along the line, and back for every second man
 inline constexpr float close_rows = .2f; // the closest spacing, as a share of that: 3 m
 inline constexpr unsigned fine = 6; // spots of the even spread tried for a man in the open, per man
 // An upstairs window counts from this height above the ground under it (the ground floor's are the
@@ -215,6 +218,19 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
         out[made++] = {{best->at.x, best->at.y, centre.z}, true, best->worth};
     }
     const auto worth = [&](Vec3 at) { return static_cast<float>(sees(at)); };
+    // EXPERIMENT (owner 2026-12-08: staggered stays the default; other shapes are tried against it): the
+    // men without cover on one line across the front through the middle, straight or zigzag.
+    if (open_shape != 0 && (facing.x != 0.f || facing.y != 0.f)) {
+        const unsigned m = n - made;
+        for (unsigned k = 0; k < m; ++k) {
+            const float side = (static_cast<float>(k) - static_cast<float>(m - 1) / 2) * shape_gap * metre;
+            const float back = open_shape == 1 && k % 2 ? -shape_zig * metre : 0.f;
+            out[made++] = {{centre.x + facing.x * back - facing.y * side, centre.y + facing.y * back + facing.x * side,
+                            centre.z},
+                           false};
+        }
+        return;
+    }
     if (!made && core >= radius && !other_count) { // no cover: the even spread as it is, if every man sees from his spot about as well
         float least = 0, most = 0; // as from the best spot there is
         for (unsigned i = 0; i < n; ++i) {
@@ -679,6 +695,8 @@ inline bool someone_shifting() {
     return false;
 }
 // Twice a second: a holding man who died or is gone leaves a loss at his place.
+inline Tick last_tally{};
+inline unsigned tally_hostile{}, tally_posts{};
 inline void sweep(const s::World& w) {
     now = w.now;
     loss_ticks = w.duration(policy::loss_seconds);
@@ -696,6 +714,19 @@ inline void sweep(const s::World& w) {
                        static_cast<double>(posts[i].goal.y));
         }
         drop(&posts[i]);
+    }
+    // How the fight stands, for the log: the men of the defence, and the enemy soldiers alive in the scene.
+    if (post_count && s::live_runtime(w) && w.now - last_tally > w.duration(5.f)) {
+        last_tally = w.now;
+        const auto mine = s::resolve(w, posts[0].man);
+        unsigned hostile = 0;
+        if (mine)
+            s::actors(w, [&](Address a) {
+                if ((read<Byte>(a, 0x30) & 4) && s::owner(a) != s::owner(mine) && !s::dead_human(a)) ++hostile;
+            });
+        if (hostile != tally_hostile || post_count != tally_posts)
+            log::write(log::Level::verbose, "DEFEND-TALLY men=%u enemy_soldiers=%u", post_count, hostile);
+        tally_hostile = hostile, tally_posts = post_count;
     }
 }
 inline Address find_cover(const s::World& w, Address actor, Post* p, float radius, s::Vec3& found) {

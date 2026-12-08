@@ -847,3 +847,14 @@ sharing cover claims with tactical infantry, an offline fixture for
   three walks ended without a step, so he dropped out of the defence. Now a man whose three walks ended
   within 15 m of his place takes the ground he stands on as an open place (prone, Hold, a foxhole
   later). Run `wd3`: nobody released, two men took that way, one of them dug in.
+
+### Shape experiments (2026-12-08; owner: "keep staggered the default and run some experiments")
+- Switch `policy::open_shape` (0 spread = default, 1 zigzag line, 2 straight line; `shape_gap` 8 m,
+  `shape_zig` 4 m) and log line `DEFEND-TALLY men enemy_soldiers`. Script `local-work/scenarios/x.sh
+  <run> <shape> <threat> <where> <start> <wait> [gap]` (rebuilds per shape), `DT_RAID=n` (n raider
+  squads), `DT_SEED` (fall of shot).
+- Infantry assault does not tell shapes apart: 12 men on the field beat 10 and 30 raiders with no loss,
+  dug in (start 150) and not (start 45). The scripted raiders walk in.
+- 150 mm shelling (18 rounds), field, 12 men (4 in cover, 8 open), dug in, men lost per fall of shot
+  7 / 8 / 9: spread 3, 1, 4 (8 of 36); zigzag 5, 2, 2 (9); straight 4, 3, 4 (11). Three runs each: the
+  order is as expected but the differences are within the scatter.
