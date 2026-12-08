@@ -866,9 +866,13 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
     unsigned other_count = 0;
     for (unsigned k = 0; k < post_count; ++k) {
         const Post& other = posts[k];
-        bool own = other.commanded || other.stood_down;
+        // Only men near enough to matter, at their places (a man in a refuge: his place, not the refuge;
+        // not a man upstairs, who takes no ground).
+        const s::Vec3 at = other.state == Post::State::sheltering ? other.spot : other.goal;
+        bool own = other.commanded || other.stood_down || other.aloft ||
+                   !near_xy(at, origin, radius + policy::vantage_most * metre);
         for (unsigned i = 0; i < n && !own; ++i) own = other.man.matches(men[i]);
-        if (!own) others[other_count++] = other.goal;
+        if (!own) others[other_count++] = at;
     }
     for (const float wider : {1.f, 1.5f, 2.f}) {
         const float out = std::min(radius * wider, std::max(radius, policy::reach_most * metre));

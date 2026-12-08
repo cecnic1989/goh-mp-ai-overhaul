@@ -840,3 +840,6 @@ sharing cover claims with tactical infantry, an offline fixture for
   fortify hill`): 14 posts, the closest pair of different presses 5.8 m, both in cover (the 5 m rule).
   Note for the test: the game merges a selection into one group, so the second press took 12 men,
   four of them from the first.
+- Review of that: `others` now holds only men within the area plus 40 m, at their places (a man in a
+  refuge counts at his place, a man upstairs not at all), so a defence elsewhere on the map no longer
+  changes this squad's layout.
