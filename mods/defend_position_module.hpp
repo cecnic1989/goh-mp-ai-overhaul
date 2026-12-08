@@ -404,11 +404,29 @@ struct Press {
 inline std::array<Press, 4> presses{};
 inline std::atomic<unsigned> press_count{}; // written under presses_busy; read bare to skip the lock
 inline std::mutex presses_mutex;
+// The men who are defending, as actor id + 1 (0 = empty), written once a tick: the button's look is
+// decided on the game's interface thread, which must not walk the posts.
+inline std::array<std::atomic<unsigned>, 64> lit{};
+inline Tick lit_time{};
+// A press not yet answered: the look it will give the button for that man (id + 1; 0 = none). The game
+// redraws the button right after the press, before the simulation has answered it.
+inline std::atomic<unsigned> pressed_for{};
+inline std::atomic<bool> pressed_on{};
+inline bool is_lit(unsigned id_plus_1) {
+    for (const auto& one : lit)
+        if (one.load(std::memory_order_relaxed) == id_plus_1) return true;
+    return false;
+}
 inline bool tent_made{};  // a medic tent has been started,
 inline s::Vec3 tent_for{}; // for the defence with this centre: it gets no second one
 inline std::array<Post, 64> posts{};
 inline unsigned post_count{};
-
+inline void publish_lit() {
+    for (unsigned i = 0; i < lit.size(); ++i) {
+        const Post* p = i < post_count ? &posts[i] : nullptr;
+        lit[i].store(p && !p->commanded && !p->stood_down ? p->man.id + 1 : 0, std::memory_order_relaxed);
+    }
+}
 inline Post* post_of(Address actor) {
     for (unsigned i = 0; i < post_count; ++i)
         if (posts[i].man.matches(actor)) return &posts[i];
@@ -751,6 +769,20 @@ inline void reset() {
         detail::press_count = 0;
     }
     stat_presses = 0;
+    for (auto& id : detail::lit) id = 0;
+    detail::pressed_for = 0;
+    detail::lit_time = 0;
+}
+// For the button's look (host: tactical_infantry::button_update, on the interface thread). `selected`:
+// the actor the game lists as selected, or 0. -1: not our button. 1: he is defending, the button shows
+// pressed in. 0: it does not.
+inline int button_lit(Address action, Address selected) {
+    if (!action || s::native_string(action + 0x440) != action_name) return -1;
+    if (!selected) return 0;
+    const unsigned id = read<unsigned>(selected, 0xC0) + 1;
+    if (!id) return 0;
+    if (detail::pressed_for.load() == id) return detail::pressed_on.load();
+    return detail::is_lit(id);
 }
 // The game's handler for a press of a plain action button (hooked by the host: tactical_infantry::
 // pressed), on whatever thread the game runs it. `selection`: the game's vector of the selected actors.
@@ -769,6 +801,11 @@ inline bool pressed(Address action, Address selection) {
         if (const unsigned k = d::press_count; press.n && k < d::presses.size())
             d::presses[k] = press, d::press_count = k + 1;
     }
+    if (press.n) { // the look until the press is answered: the opposite of the first man's now
+        const unsigned id = press.men[0].id + 1;
+        d::pressed_on = !d::is_lit(id);
+        d::pressed_for = id;
+    }
     ++stat_presses;
     return true;
 }
@@ -782,6 +819,10 @@ inline void take_presses(const s::World& w) {
         d::scene = current;
     }
     d::last_time = w.now;
+    if (w.now != d::lit_time) {
+        d::lit_time = w.now;
+        d::publish_lit();
+    }
     if (!current || !d::press_count.load(std::memory_order_relaxed)) return; // every actor, every tick: cheap
     std::array<d::Press, 4> taken;
     unsigned count = 0;
@@ -799,6 +840,8 @@ inline void take_presses(const s::World& w) {
         }
         d::toggle(w, taken[i]);
     }
+    d::publish_lit();
+    d::pressed_for = 0;
 }
 // Call from the serial actor callback, for every actor.
 // For the game's idle regroup (see tactical_infantry::follower): a man holding a post, or sheltering

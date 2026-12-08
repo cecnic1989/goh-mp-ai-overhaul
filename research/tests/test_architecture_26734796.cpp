@@ -704,9 +704,9 @@ void test_classifiers_and_carried_at() {
 } // namespace
 
 int main() {
-    static_assert(goh::tu_combat::kHookCount == 23 && goh::tu_infantry::kHookCount == 49 &&
+    static_assert(goh::tu_combat::kHookCount == 23 && goh::tu_infantry::kHookCount == 50 &&
                   goh::tu_tanks::kHookCount == 9);
-    static_assert(1 + goh::tu_combat::kHookCount + goh::tu_infantry::kHookCount + goh::tu_tanks::kHookCount == 82);
+    static_assert(1 + goh::tu_combat::kHookCount + goh::tu_infantry::kHookCount + goh::tu_tanks::kHookCount == 83);
     test_dynamic_stores();
     test_benchmark_player_mask();
     test_config_and_log();

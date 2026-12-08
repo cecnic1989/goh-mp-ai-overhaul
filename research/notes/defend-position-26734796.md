@@ -54,10 +54,20 @@ who are all defending, it ends their defence.
   must not turn the press into a new defence). The press is ignored by the DLL when the module is off.
 - Switched off: the man stands up, is taken off Hold Position if he is on it (also when he was on it
   before the defence: not told apart) and his post ends.
-- No on/off look on the button yet. Researched, not built: the panel's `{condition}` words are a fixed
-  list (evaluator `0xB5A7A0`; unknown words pass), the button widget has a checked byte (`+0x178`,
-  set by `PanelControl::eCommand` update `0xB5EB00` to "this action is armed"). Two actions in one
-  slot with a detour on `0xB5A7A0`, or a detour on `0xB5EB00` that sets the checked byte.
+- On/off look (owner's wish; built 2026-12-07): the button shows pressed in while the selected men
+  are defending. `PanelControl::eCommand::update` (`0xB5EB00`, one argument) shows a button pressed in
+  while its action (`button+0x68`) is the armed one (`controller+0x3F8`): it compares the widget's
+  (`button+8`) checked byte `+0x178`, writes it and calls the widget's `vt+0x248`, between two calls
+  of `vt+0x40` with bit 0x10 of `widget+0x48` set, then cleared. The DLL detours it
+  (`tactical_infantry::button_update`, hook 19 there, 83 in all) and after the game's own update does
+  the same with 1 when `defend_position::button_lit` says so: the first actor of the selection
+  (`[[controller+0xD8]+8]`) is in the list of defending men's ids, which the tick publishes as atomics
+  (the update runs on the interface side). A press sets the look it will lead to at once
+  (`pressed_for`). Off needs nothing: the game's own update writes 0. Seen in game: plate brighter
+  while on (mean 153 against 124 off), back after the second press; a button last clicked keeps a
+  lighter frame of the game's own (143) until the cursor really moves. Not checked: how soon the look
+  follows a defence ended by a move order (it changes at the button's next update).
+- Not used: the panel's `{condition}` words are a fixed list (evaluator `0xB5A7A0`; unknown words pass).
 - First run (sandbag scene, eight men, facing the bags): 35 cover places, four men behind the bags
   5 m apart, four in the open behind them, three foxholes after a minute; second press: `DEFEND-END
   men=8`, all eight released in the same tick.

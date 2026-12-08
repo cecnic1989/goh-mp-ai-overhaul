@@ -1548,6 +1548,7 @@ struct Trampolines {
     void (*set_follow)(Address, Byte){};
     Void commanded{};
     void (*pressed)(Address, Address){};
+    Address (*button_update)(Address){};
 };
 inline Trampolines original{};
 #if defined(_MSC_VER)
@@ -1755,6 +1756,37 @@ inline void pressed(Address action, Address selection) {
         return;
     }
     original.pressed(action, selection);
+}
+// A command button of the panel updates itself (PanelControl::eCommand, 0xB5EB00): the game shows it
+// pressed in while its action (button+0x68) is the armed one, through the widget's (button+8) checked
+// byte +0x178 and its look function vt+0x248, between two calls of vt+0x40 with bit 0x10 of widget+0x48
+// set and cleared. After the game's own update the same is done for a button the feature says is on
+// (`on_button`: -1 not its button, 0 off, 1 on), for the first selected actor of the selection
+// ([controller+0xD8], entries of 0x10 bytes at +8..+0x10).
+inline int (*on_button)(Address action, Address selected) = nullptr;
+inline Address button_update(Address self) {
+    Guard guard;
+    const Address result = original.button_update(self);
+    if (!on_button || !accepting.load() || !s::host()) return result;
+    const Address action = read<Address>(self, 0x68), widget = read<Address>(self, 8);
+    const Address controller = read<Address>(s::base, 0x15CBF08);
+    if (!action || !widget || !controller) return result;
+    Address selected = 0;
+    if (const Address list = read<Address>(controller, 0xD8))
+        if (const Address first = read<Address>(list, 8); first && first != read<Address>(list, 0x10))
+            selected = read<Address>(first);
+    const int want = on_button(action, selected);
+    if (want <= 0 || read<Byte>(widget, 0x178) == 1) return result; // off is the game's own state for it
+    const auto call = [&](unsigned slot) {
+        reinterpret_cast<void (*)(Address)>(read<Address>(read<Address>(widget), slot))(widget);
+    };
+    const auto flags = read<unsigned>(widget, 0x48);
+    if (!(flags & 0x10)) put(widget, 0x48, flags | 0x10), call(0x40);
+    put(widget, 0x178, Byte{1});
+    call(0x248);
+    put(widget, 0x48, read<unsigned>(widget, 0x48) & ~0x10u);
+    call(0x40);
+    return result;
 }
 // The squad switches its members' follow flag on (after a leader change, when it stops); the soldier's
 // states then read the flag directly and walk him to the leader. A posted man is not switched on.
@@ -2058,7 +2090,7 @@ inline bool settle_after_quant(Address actor) {
            s::callback(actor, c.w) && settle_squad(c, place_soldier);
 }
 } // namespace detail
-inline constexpr unsigned hook_count = 18;
+inline constexpr unsigned hook_count = 19;
 template <class Create, class Remove>
 bool prepare_hooks(Address image, const char* sha, bool enable_prototype, Create create, Remove remove) {
     using namespace detail;
@@ -2081,7 +2113,8 @@ bool prepare_hooks(Address image, const char* sha, bool enable_prototype, Create
         !add(0x96D4C0, update, original.update) || !add(0x88CBC0, retreat, original.retreat) ||
         !add(0x964160, blocked, original.detour) || !add(0x96BF00, injury, original.injury) ||
         !add(0x968F20, idle, original.idle) || !add(0x91B360, set_follow, original.set_follow) ||
-        !add(0x91B620, commanded, original.commanded) || !add(0xB7E7B0, pressed, original.pressed)) {
+        !add(0x91B620, commanded, original.commanded) || !add(0xB7E7B0, pressed, original.pressed) ||
+        !add(0xB5EB00, button_update, original.button_update)) {
         while (count)
             if (remove(staged[--count]) != 0) rollback_pending = true;
         if (!rollback_pending) original = {};
@@ -2107,6 +2140,7 @@ inline void after_hooks_removed() {
     detail::keeps_place = nullptr;
     detail::on_command = nullptr;
     detail::on_press = nullptr;
+    detail::on_button = nullptr;
     detail::installed = detail::rollback_pending = false;
     detail::release_tables();
     detail::issued = 0;

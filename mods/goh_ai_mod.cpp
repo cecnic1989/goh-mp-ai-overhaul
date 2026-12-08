@@ -3,7 +3,7 @@
 //
 // Translation unit layout:
 //   - mods/goh_ai_mod.cpp  : PE SHA-256 + live RTTI verification, goh_ai.ini config,
-//                            leveled logging, eActor::slot23 dispatch, 82/82 inflight drain.
+//                            leveled logging, eActor::slot23 dispatch, 83/83 inflight drain.
 //   - mods/tu_combat.cpp   : Grenade Dodge, Soft-Cover LOF, Attack Detour,
 //                            Target Prioritization, Close-Range Grenades, Penetration AT.
 //   - mods/tu_infantry.cpp : AI Support, Auto-Smoke, Auto-Medic, Auto-Resupply,
@@ -403,7 +403,7 @@ DWORD WINAPI InitThread(LPVOID) {
 
 } // namespace
 
-// Clean hot-unload helper (unhooks and drains all 82/82 hooks outside loader lock before FreeLibraryAndExitThread).
+// Clean hot-unload helper (unhooks and drains all 83/83 hooks outside loader lock before FreeLibraryAndExitThread).
 extern "C" __declspec(dllexport) DWORD WINAPI ShutdownAndUnload(LPVOID) {
     if (g_InitThread && WaitForSingleObject(g_InitThread, INFINITE) != WAIT_OBJECT_0) return ERROR_BUSY;
 

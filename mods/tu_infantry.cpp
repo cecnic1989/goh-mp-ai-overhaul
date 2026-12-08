@@ -2,7 +2,7 @@
 //   - Shared AI Support order guards (4 hooks)
 //   - Auto-Smoke + Auto-Medic (15 hooks)
 //   - Auto-Resupply (0 extra hooks)
-//   - Tactical Infantry Movement & Cover (18 hooks, four of them also serve Defend position)
+//   - Tactical Infantry Movement & Cover (19 hooks, six of them also serve Defend position)
 //   - Weapon swap (1 hook) and squad logistics (post-quant)
 //   - Crush scanner and root hazard arbitration (3 hooks)
 //   - Engine fixes (8 hooks) and lull reloading
@@ -59,7 +59,7 @@ bool stage_hooks(runtime::Address base, const char* sha, HookCreateFn create, Ho
     if (!g_TacticalOk) {
         log::write(log::Level::error, "ERROR: tactical_infantry::prepare_hooks failed");
     } else {
-        log::write(log::Level::summary, "Tactical Infantry 18 hooks staged cleanly");
+        log::write(log::Level::summary, "Tactical Infantry 19 hooks staged cleanly");
     }
 
     const bool fixes_ok = engine_fixes::prepare_hooks(base, sha, create, remove);
@@ -142,6 +142,9 @@ void on_hooks_enabled(runtime::Address base) {
                ai_support::host() && defend_position::keeps_place(actor);
     };
     tactical_infantry::detail::on_command = defend_position::on_command;
+    tactical_infantry::detail::on_button = [](runtime::Address action, runtime::Address selected) {
+        return config::active().modules.defend_position ? defend_position::button_lit(action, selected) : -1;
+    };
     tactical_infantry::detail::on_press = [](runtime::Address action, runtime::Address selection) {
         // Module off: the press is the game's, and nothing is kept for later.
         return config::active().modules.defend_position && defend_position::pressed(action, selection);

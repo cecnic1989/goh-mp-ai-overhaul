@@ -89,7 +89,7 @@ struct Stats {
     std::uint32_t move_nudge{}, move_resume{}, move_abort{};
 };
 
-constexpr unsigned kHookCount = 49; // support(4) + smoke/medic(15) + tactical(18) + engine(8) + swap(1) + crush/root(3)
+constexpr unsigned kHookCount = 50; // support(4) + smoke/medic(15) + tactical(19) + engine(8) + swap(1) + crush/root(3)
 
 bool stage_hooks(runtime::Address base, const char* sha, HookCreateFn create, HookRemoveFn remove);
 void on_hooks_enabled(runtime::Address base);
