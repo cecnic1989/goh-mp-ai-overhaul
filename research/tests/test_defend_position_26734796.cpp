@@ -193,6 +193,28 @@ int main() {
             // one or two men: the cover nearest the centre
             p::plan(centre, 120.f, north, places.data(), static_cast<unsigned>(places.size()), 2, 20.f, out.data());
             assert(out[0].cover && out[1].cover && out[0].at.x == 0.f && std::fabs(out[1].at.x) == 100.f);
+            { // cover rated for its view: the nearest that sees well; a blind place last
+                std::array<p::Place, 4> rated{{{{0, 0, 0}, 5, true, 0.f},
+                                               {{200.f, 0, 0}, 5, true, 30.f},
+                                               {{-300.f, 0, 0}, 5, true, 24.f},
+                                               {{400.f, 0, 0}, 5, true, 10.f}}};
+                std::array<p::Planned, 4> got{};
+                p::plan(centre, 500.f, north, rated.data(), 4, 4, 20.f, got.data());
+                assert(got[0].at.x == 200.f && got[1].at.x == -300.f && got[2].at.x == 400.f && got[3].at.x == 0.f);
+                for (const auto& man : got) assert(man.cover);
+                rated[3].worth = -1.f; // not rated (a corner, a window): by nearness with those that see well
+                rated[1].at.x = 450.f;
+                p::plan(centre, 500.f, north, rated.data(), 4, 2, 20.f, got.data());
+                assert(got[0].at.x == -300.f && got[1].at.x == 400.f);
+                for (auto& place : rated) place.worth = 0.f; // all blind: the nearest, as without a rating
+                p::plan(centre, 500.f, north, rated.data(), 4, 1, 20.f, got.data());
+                assert(got[0].at.x == 0.f);
+            }
+            // kept cover is given up only by the machine gunner and the sniper, for twice the view
+            // and only for a spot about as good as any
+            static_assert(p::worth_moving(p::Role::mg, 0.f, 25.f) && p::worth_moving(p::Role::sniper, 12.f, 25.f) &&
+                          !p::worth_moving(p::Role::mg, 13.f, 25.f) && !p::worth_moving(p::Role::mg, -1.f, 33.f) &&
+                          !p::worth_moving(p::Role::mg, 0.f, 24.f) && !p::worth_moving(p::Role::rifle, 0.f, 33.f));
             // no usable cover: staggered spots filling the area
             for (auto& place : places) place.usable = false;
             p::plan(centre, 120.f, north, places.data(), static_cast<unsigned>(places.size()), 6, 20.f, out.data());

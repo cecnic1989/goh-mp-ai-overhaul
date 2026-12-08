@@ -113,6 +113,24 @@ void on_hooks_enabled(runtime::Address base) {
                                                                    defend_position::threat_range * w.length, threat)
                                 : threat);
     };
+    // The place as the plan sees it. `through`: square to the cover's edge (descriptor +0x38, +0x40:
+    // its two ends in the world; for sandbags the edge runs along the bags, 0.4 to 1 m from the place),
+    // on the threat's side.
+    static constexpr auto place_of = [](const auto& d, ai_support::Vec3 here, ai_support::Vec3 centre,
+                                        ai_support::Vec3 threat, bool all_round, float metre) {
+        defend_position::policy::Place place{here, runtime::read<int>(d.ptr(), 0), true};
+        const auto a = runtime::read<std::array<float, 2>>(d.ptr(), 0x38);
+        const auto b = runtime::read<std::array<float, 2>>(d.ptr(), 0x40);
+        const float ex = b[0] - a[0], ey = b[1] - a[1], len = std::hypot(ex, ey);
+        if (std::isfinite(len) && len > .2f * metre) {
+            const auto enemy = all_round ? defend_position::policy::outward(
+                                               centre, here, defend_position::threat_range * metre, threat)
+                                         : threat;
+            const float side = (-ey * (enemy.x - here.x) + ex * (enemy.y - here.y)) < 0 ? -1.f : 1.f;
+            place.through = {-ey / len * side, ex / len * side, 0};
+        }
+        return place;
+    };
     defend_position::survey = [](const ai_support::World& w, runtime::Address actor, ai_support::Vec3 centre,
                                  ai_support::Vec3 threat, bool all_round, float radius,
                                  defend_position::policy::Place* out, unsigned max) {
@@ -121,17 +139,22 @@ void on_hooks_enabled(runtime::Address base) {
             w, actor, centre, radius, [&](const auto& d, auto at, bool hiding_outdoors) {
                 // Only what the plan can use is kept: in a town the unusable places would fill the list.
                 if (n == max || !usable(w, d, {at.x, at.y, centre.z}, hiding_outdoors, centre, threat, all_round)) return;
-                out[n++] = {{at.x, at.y, centre.z}, runtime::read<int>(d.ptr(), 0), true};
+                out[n++] = place_of(d, {at.x, at.y, centre.z}, centre, threat, all_round, w.length);
             });
         return n;
     };
     defend_position::at_cover = [](const ai_support::World& w, runtime::Address actor, ai_support::Vec3 centre,
-                                   ai_support::Vec3 threat, bool all_round, float within) {
+                                   ai_support::Vec3 threat, bool all_round, float within,
+                                   defend_position::policy::Place& place) {
         const auto here = ai_support::pos(actor);
+        float nearest = within * w.length; // the place nearest him
         bool found = false;
         tactical_infantry::defend_places(w, actor, here, within, [&](const auto& d, auto at, bool hiding_outdoors) {
-            found = found || (std::hypot(at.x - here.x, at.y - here.y) <= within * w.length &&
-                              usable(w, d, {at.x, at.y, centre.z}, hiding_outdoors, centre, threat, all_round));
+            const float off = std::hypot(at.x - here.x, at.y - here.y);
+            if (off > nearest || !usable(w, d, {at.x, at.y, centre.z}, hiding_outdoors, centre, threat, all_round))
+                return;
+            place = place_of(d, {at.x, at.y, centre.z}, centre, threat, all_round, w.length);
+            nearest = off, found = true;
         });
         return found;
     };

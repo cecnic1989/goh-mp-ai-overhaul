@@ -93,8 +93,44 @@ who are all defending, it ends their defence.
   spots. The button look: the press's look is set under the queue's lock; the widget's update
   bracket is closed only when the hook opened it. Open: the look follows the first selected man,
   the press the majority of his group; no offline test for the look.
-- Not done: cover places are not rated for view; upper floors; a kept man moving to a clearly better
-  spot; height itself is not rated (only what is seen); the wood scene was not re-run.
+- Not done: upper floors; height itself is not rated (only what is seen); the wood scene was not
+  re-run.
+
+### Vantage points, step 2: cover rated for view, and who leaves cover (2026-12-07; owner: "if the
+### units find a better position / vantage point it can move there")
+- Cover a man fires over or through is rated like a spot in the open, from a point 2.5 m beyond the
+  place towards the enemy (`cover_view_ahead`; `Place::worth`, -1 = not rated). Rated kinds: 4, 5, 8,
+  9, 10. Kind 4 is not only a house window: `sandbag_structured_straight` offers kind 4 places (firing
+  slots) in a second row 0.6 m from its kind 5 places. Corners (1/2/3) and hiding places (6/7) are not
+  rated: the ray would start inside their building.
+- `policy::plan`, cover: still the nearest free place first, but a rated place is passed over while one
+  is free that is not rated or is worth three quarters of the best rated one. Blind cover (worth 0)
+  is taken last, and is still taken before a man lies in the open.
+- `policy::worth_moving`: the machine gunner and the sniper do not take, and do not keep, rated cover
+  when a free spot in the plan is worth twice as much and at least three quarters of the best a spot
+  can be (24.75 of 33). Same rule at the press for a man kept in cover (his own place is rated by its
+  kind; `at_cover` now returns the kind) and for the specialists' pick. Everyone else keeps cover.
+  The cover left is free for another man. Log: `moved=` in DEFEND-ASSIGN counts kept men who left.
+- Checked in game: sandbags on flat ground (all bags rated 0 there: something stands 80 to 120 m
+  straight ahead; placement as before, 4 in cover, best open spot 20, nobody leaves). Ridge with
+  sandbags on the reverse slope (`defend_threat.py ... hill ... bagsnorth`): 6 men at the bags and an
+  object behind, all rated 0; the machine gunner on a crest spot worth 25; the sniper stays (the spot
+  left was worth 11); second press there: `stayed=6 moved=0`. Plain ridge: machine gunner and sniper
+  on the crest instead of the blind cover 17 m behind.
+- Not checked in game: a kept machine gunner leaving his cover (the same code path as the pick, with
+  his own place); a choice between cover places with different views (offline test only).
+- After review (same day): the probe point lies square to the cover's own edge on the enemy's side
+  (`Place::through`, from the descriptor's edge ends at +0x38 and +0x40; measured: world coordinates,
+  the sandbag edge 70 units long, 7 to 19 units in front of its places), no longer along the squad's
+  front; the rays still run towards the enemy. Kinds 11 and 12 are rated too (from the catalog, not
+  seen in a search yet). Kept men choose in claim order (machine gun first). A kept man who is sent to
+  a better spot and cannot take the order within 3 s keeps his cover (`Post::kept`) and is not
+  released. Open spots carry their worth in `Planned::worth` (set in `assign`). The view cache holds
+  4096. Cost: about 70 spots (12 rays each) are rated within 7 ms by the log's clock; a village press
+  is not measured yet.
+- Open questions: riflemen still prefer blind cover to open ground that sees (owner to decide); a man
+  lying on a good open spot is not kept at a second press, so off and on reshuffles the men in the
+  open; the must-see rule rates a place 0 that sees 40 m and 200 m but not 80 and 120 m.
 
 ### The gesture and the ring (no longer Fortify's input; parked in `mods/area_marker.hpp` and
 ### `filemod/src/area_marker/` for a later order that sends men somewhere)

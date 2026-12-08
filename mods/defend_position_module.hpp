@@ -91,10 +91,20 @@ struct Place {
     Vec3 at;
     int kind;
     bool usable;
+    float worth = -1.f; // what a man sees over it (`view_worth`); < 0: not rated
+    Vec3 through{};     // unit vector out of the cover on the enemy's side, square to its edge; 0: not known
 };
+// Cover a man fires over or through (4 a window or a firing slot: sandbags offer those too; 5 sandbags
+// and fences; 8 a low obstacle he lies behind; 9/10 bushes; 11/12 a bush or a fold in the ground he
+// lies behind) is rated by the view from just beyond it: `cover_view_ahead` metres out of the cover,
+// square to its edge (`Place::through`; a wall may stand at any angle to the squad's front). Corners
+// and hiding places are not rated: the building they belong to would stand in such a ray.
+constexpr bool rated_kind(int kind) { return kind == 4 || kind == 5 || (kind >= 8 && kind <= 12); }
+inline constexpr float cover_view_ahead = 2.5f;
 struct Planned {
     Vec3 at;
     bool cover;
+    float worth = -1.f; // of a cover place: the place's own. `plan` rates no spot in the open: the caller does
 };
 inline constexpr float gap = 2.f, lane = 2.f; // metres
 // Men in the open: 10 m from every other man, in cover or not (one shell, one man; each may dig a
@@ -156,23 +166,32 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
     const Vec3 across{-facing.y, facing.x, 0};
     const auto forward = [&](Vec3 at) { return (at.x - centre.x) * facing.x + (at.y - centre.y) * facing.y; };
     const auto sideways = [&](Vec3 at) { return (at.x - centre.x) * across.x + (at.y - centre.y) * across.y; };
+    const auto from_centre = [&](Vec3 at) { return std::hypot(at.x - centre.x, at.y - centre.y); };
     unsigned made = std::min(held, n);
     float line = 0; // the foremost cover in use inside the area
     bool lined = false;
     for (unsigned i = 0; i < made; ++i)
-        if (std::hypot(out[i].at.x - centre.x, out[i].at.y - centre.y) <= radius)
+        if (from_centre(out[i].at) <= radius)
             line = lined ? std::max(line, forward(out[i].at)) : forward(out[i].at), lined = true;
     while (made < n) {
+        // The nearest free place. One rated for its view is passed over while another is free that is
+        // not rated or sees well: worth `view_share` of the best rated one. A blind place comes last.
+        const auto free = [&](const Place& p) { return p.usable && from_centre(p.at) <= cover_within && clear(p.at, made); };
+        float top = 0; // the best rated place that is free (one not rated has -1)
+        for (unsigned i = 0; i < count; ++i)
+            if (free(places[i])) top = std::max(top, places[i].worth);
         const Place* best = nullptr;
-        float best_d = 0;
+        const Place* poor = nullptr;
         for (unsigned i = 0; i < count; ++i) {
-            const float d = std::hypot(places[i].at.x - centre.x, places[i].at.y - centre.y);
-            if (!places[i].usable || d > cover_within || (best && d >= best_d) || !clear(places[i].at, made)) continue;
-            best = &places[i], best_d = d;
+            if (!free(places[i])) continue;
+            const float worth = places[i].worth;
+            const Place*& pick = worth == 0 || (worth > 0 && worth < top * view_share) ? poor : best;
+            if (!pick || from_centre(places[i].at) < from_centre(pick->at)) pick = &places[i];
         }
+        if (!best) best = poor;
         if (!best) break;
-        if (best_d <= radius) line = lined ? std::max(line, forward(best->at)) : forward(best->at), lined = true;
-        out[made++] = {{best->at.x, best->at.y, centre.z}, true};
+        if (from_centre(best->at) <= radius) line = lined ? std::max(line, forward(best->at)) : forward(best->at), lined = true;
+        out[made++] = {{best->at.x, best->at.y, centre.z}, true, best->worth};
     }
     const auto worth = [&](Vec3 at) { return static_cast<float>(sees(at)); };
     if (!made && core >= radius) { // no cover: the even spread as it is, if every man sees from his spot about as well
@@ -306,6 +325,16 @@ inline float suits(Role role, bool facing, float forward, float side, float out,
         default: return cover + forward;                          // submachine gun: closest to the enemy
     }
 }
+// A man in cover keeps it when the defence begins. Not the machine gunner or the sniper behind cover
+// he sees little over (`own`, as `Place::worth`; < 0: not rated, he stays): he takes a spot worth
+// `move_gain` times that, if the plan has one and it is about as good as a spot gets (`view_share` of
+// `view_best`: a crest, a forward slope). The position depends on what those two can see; cover is
+// not left for less.
+inline constexpr float move_gain = 2.f;
+constexpr bool worth_moving(Role role, float own, float other) {
+    return (role == Role::mg || role == Role::sniper) && own >= 0 && other >= view_best * view_share &&
+           other >= own * move_gain;
+}
 // The standing defence. Where a man was lost, nobody is sent within loss_metres for loss_seconds, and
 // the men holding that close look for a better place. Moving is when a man is most exposed, so: one
 // man of the defence at a time, only to cover that is free, screened and clear of the loss, and no
@@ -390,6 +419,7 @@ struct Post {
     bool commanded{}; // the player gave him a command since the defence began
     bool stood_down{}; // the player switched the defence off for him
     bool stays{};      // he was in cover when the defence began and has not been looked at yet: he is left as he is
+    bool kept{};       // he was in cover when the defence began and is sent to a better spot: he stays if he cannot go
     bool needs_hold{}; // he arrived busy: Hold Position is still to be set, once, when he is idle
     bool shifting{}; // this walk takes him away from a place where a man was lost
     Tick looked{};   // when he last looked for a better place; 0 = never
@@ -422,10 +452,10 @@ inline unsigned (*survey)(const s::World&, Address actor, s::Vec3 centre, s::Vec
 inline unsigned (*view)(const s::World&, Address actor, s::Vec3 at, s::Vec3 dir) = nullptr;
 // Set by the host module: is this man at a cover place the plan itself would use (same test as the
 // survey: it screens him from the threat, and is no bare hiding place outdoors), within `within`
-// metres of it? Such a man keeps his place when the defence begins: the player may have put him
-// there himself, with the game's own drag.
+// metres of it? `place` is that place then (the nearest). Such a man keeps his place when the
+// defence begins: the player may have put him there himself, with the game's own drag.
 inline bool (*at_cover)(const s::World&, Address actor, s::Vec3 centre, s::Vec3 threat, bool all_round,
-                        float within) = nullptr;
+                        float within, policy::Place& place) = nullptr;
 inline constexpr float stays_within = 1.2f;
 // Set by the host module: hands over, one at a time, the heavy impacts that have landed since last asked.
 inline bool (*next_shell)(s::Vec3& where) = nullptr;
@@ -658,13 +688,14 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
         s::Vec3 at;
         unsigned sees;
     };
-    static std::array<Seen, 2048> seen; // game thread only; three areas of spots fit
+    static std::array<Seen, 4096> seen; // game thread only; three areas of spots and three surveys of cover fit
     unsigned seen_count = 0;
+    const auto look = [&](s::Vec3 at) { return has_facing ? facing : towards(origin, at, dir); };
     const auto sees = [&](s::Vec3 at) {
         if (!view || !s::live_runtime(w)) return 1u;
         for (unsigned i = 0; i < seen_count; ++i)
             if (seen[i].at.x == at.x && seen[i].at.y == at.y) return seen[i].sees;
-        const unsigned clear = view(w, scout, at, has_facing ? facing : towards(origin, at, dir));
+        const unsigned clear = view(w, scout, at, look(at));
         const unsigned ok = policy::view_worth(clear);
         log::write(log::Level::verbose, "DEFEND-VIEW at=(%.0f %.0f) clear=%03x worth=%u of %u",
                    static_cast<double>(at.x), static_cast<double>(at.y), clear, ok, policy::view_best);
@@ -674,12 +705,21 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
     // The men who are in cover already stay where they are: the plan begins with their places.
     std::array<unsigned, max_men> stays{};
     unsigned held = 0;
-    for (unsigned i = 0; i < n && at_cover && s::live_runtime(w); ++i)
-        if (s::autonomous(men[i], false) && at_cover(w, men[i], origin, threat, !has_facing, stays_within)) {
-            const auto at = s::pos(men[i]);
-            wider_plan[held] = {{at.x, at.y, origin.z}, true};
-            stays[held++] = i;
-        }
+    // What a man sees over (or through) a cover place; -1 for a kind that is not rated. Asked from just
+    // beyond the cover; the rays still run towards the enemy.
+    const auto rate = [&](const policy::Place& place) {
+        if (!policy::rated_kind(place.kind)) return -1.f;
+        const bool known = place.through.x != 0.f || place.through.y != 0.f;
+        return static_cast<float>(sees(policy::along(place.at, known ? place.through : look(place.at),
+                                                     policy::cover_view_ahead * metre)));
+    };
+    for (unsigned i = 0; i < n && at_cover && s::live_runtime(w); ++i) {
+        policy::Place place{};
+        if (!s::autonomous(men[i], false) || !at_cover(w, men[i], origin, threat, !has_facing, stays_within, place))
+            continue;
+        wider_plan[held] = {place.at, true, rate(place)}; // the place, not where he stands beside it
+        stays[held++] = i;
+    }
     // The plan for the area itself first. Then twice more, looking further out: for cover (to
     // `reach_most`), and, while men in the open would see nothing from their spots, for ground that
     // sees (the area itself grows, to `vantage_most`: a crest or a forward slope nearby). A wider plan
@@ -694,12 +734,14 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
                                   ? survey(w, scout, origin, threat, !has_facing, out / metre, places.data(),
                                            static_cast<unsigned>(places.size()))
                                   : 0;
+        for (unsigned i = 0; held < n && i < seen_places; ++i) places[i].worth = rate(places[i]);
         policy::plan(origin, area, facing, places.data(), seen_places, n, metre, wider_plan.data(), out, sees, held,
                      radius);
         unsigned in_cover = 0, unseeing = 0;
-        for (unsigned i = 0; i < n; ++i) {
+        for (unsigned i = 0; i < n; ++i) { // a spot in the open gets its worth here: every spot has one from now on
+            if (!wider_plan[i].cover) wider_plan[i].worth = static_cast<float>(sees(wider_plan[i].at));
             in_cover += wider_plan[i].cover;
-            unseeing += !wider_plan[i].cover && !sees(wider_plan[i].at);
+            unseeing += !wider_plan[i].cover && wider_plan[i].worth == 0;
         }
         if (wider == 1.f || unseeing < blind || (unseeing == blind && in_cover > covered))
             planned = wider_plan, reach = std::max(out, area), found = seen_places, covered = in_cover, blind = unseeing;
@@ -730,7 +772,29 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
                    read<unsigned>(men[man], 0xC0), names[static_cast<unsigned>(roles[man])],
                    post.cover ? "cover" : "open", static_cast<double>(post.spot.x), static_cast<double>(post.spot.y));
     };
-    for (unsigned i = 0; i < held; ++i) { // those in cover already: their own places, and no order
+    // Those in cover already: their own places, and no order. But see policy::worth_moving: such a man
+    // takes the free spot that sees best, and his cover is left for another.
+    // The free spot that sees best, if a man of this role gives up cover worth `own` for it; else n.
+    const auto vantage = [&](Role role, float own) {
+        unsigned better = n;
+        float most = 0;
+        for (unsigned k = held; k < n; ++k) // never another kept man's place
+            if (!used[k] && planned[k].worth > most && policy::worth_moving(role, own, planned[k].worth))
+                better = k, most = planned[k].worth;
+        return better;
+    };
+    unsigned moved = 0;
+    for (const Role role : policy::by_claim) // the best spot to the weapon that claims first
+        for (unsigned i = 0; i < held; ++i) {
+            if (roles[stays[i]] != role || placed[stays[i]]) continue;
+            const unsigned better = vantage(role, planned[i].worth);
+            if (better == n) continue;
+            post_at(stays[i], better);
+            if (auto* p = post_of(men[stays[i]])) p->kept = true;
+            ++moved;
+        }
+    for (unsigned i = 0; i < held; ++i) {
+        if (placed[stays[i]]) continue;
         post_at(stays[i], i);
         if (auto* p = post_of(men[stays[i]])) p->stays = true;
     }
@@ -748,6 +812,9 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
                                                   planned[i].cover);
                 if (best == n || score > best_score) best = i, best_score = score;
             }
+            // The same choice as for a man kept in cover: not behind cover he sees little over.
+            if (best != n && planned[best].cover)
+                if (const unsigned better = vantage(role, planned[best].worth); better != n) best = better;
             if (best != n) post_at(k, best);
         }
     // The riflemen share what is left: the nearest free man takes each position in turn, cover first.
@@ -764,11 +831,11 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
     }
     log::write(log::Level::verbose,
                "DEFEND-ASSIGN %s men=%u radius=%.1f metre=%.2f centre=(%.0f %.0f) facing=(%.2f %.2f) "
-               "threat=(%.0f %.0f) places=%u cover=%u open=%u enemy_seen_by=%u spots_looked=%u blind=%u stayed=%u",
+               "threat=(%.0f %.0f) places=%u cover=%u open=%u enemy_seen_by=%u spots_looked=%u blind=%u stayed=%u moved=%u",
                has_facing ? "fronted" : "all-round", n, static_cast<double>(reach), static_cast<double>(metre),
                static_cast<double>(origin.x), static_cast<double>(origin.y), static_cast<double>(facing.x),
                static_cast<double>(facing.y), static_cast<double>(threat.x), static_cast<double>(threat.y), found,
-               covers, n - covers, sightings, seen_count, blind, held);
+               covers, n - covers, sightings, seen_count, blind, held - moved, moved);
 }
 // The button was pressed for these men. More than half of them defending: their defence ends. Otherwise
 // they all start one, together, where they stand (a man who was in another defence leaves it).
@@ -1168,6 +1235,11 @@ inline void tick(const s::World& w, Address actor) {
             } else {
                 release("refused");
             }
+        } else if (p->kept && !p->returns && w.now - p->since > w.duration(3.f)) {
+            // He was in cover and cannot be sent to the better spot (the game's cover order may still
+            // hold him): he keeps the cover he has, as a member of the defence.
+            p->kept = false;
+            p->stays = true;
         } else if (w.now - p->since > w.duration(p->returns ? 2.f : 15.f)) {
             // Still busy with something else. A man being sent BACK to his post who is busy this long
             // has a new order from the player: let him go at once, or he would be fetched back later.

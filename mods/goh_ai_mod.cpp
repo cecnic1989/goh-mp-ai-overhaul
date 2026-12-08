@@ -1,5 +1,5 @@
 // Call to Arms - Gates of Hell (Steam build 26734796)
-// Unified AI Enhancement DLL coordinator (82 host-only replicating hooks across 4 TUs)
+// Unified AI Enhancement DLL coordinator (83 host-only replicating hooks across 4 TUs)
 //
 // Translation unit layout:
 //   - mods/goh_ai_mod.cpp  : PE SHA-256 + live RTTI verification, goh_ai.ini config,
