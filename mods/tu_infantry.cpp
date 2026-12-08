@@ -188,10 +188,14 @@ void on_hooks_enabled(runtime::Address base) {
             const ai_support::Vec3 way{dir.x * c - dir.y * s, dir.x * s + dir.y * c, 0};
             for (const float range : policy::view_ranges) {
                 ai_support::Vec3 mark{at.x + way.x * range * w.length, at.y + way.y * range * w.length, at.z};
-                ai_support::ground(w, mark); // over water the mark keeps the spot's own height
+                // Over water or off the map the mark keeps the spot's own height. Such a ray still counts
+                // for the must-see rule (straight ahead, the first three ranges), as it always has, but
+                // not towards the spot's worth: empty space beyond the map edge is no view.
+                const bool grounded = ai_support::ground(w, mark);
                 const pr::Vec3 to{mark.x, mark.y, mark.z + policy::view_mark * w.length};
                 // Men and soft things (a hedge, a wooden fence) do not count as in the way.
-                if (pr::segment({0, 0, 0, 0, from, to, false}, nullptr, true)) clear |= 1u << bit;
+                if ((grounded || bit < 3) && pr::segment({0, 0, 0, 0, from, to, false}, nullptr, true))
+                    clear |= 1u << bit;
                 ++bit;
             }
         }

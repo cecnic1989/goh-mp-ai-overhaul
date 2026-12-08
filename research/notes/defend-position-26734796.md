@@ -86,6 +86,13 @@ who are all defending, it ends their defence.
 - Ridge scene, eight men behind a crest, before: 4 of 35 spots saw, two men on them, `blind=4`.
   After: area 26 m, 72 spots asked, 19 see (worth 11 to 33), six men in the open on spots worth
   11 to 33, `blind=0`; two men in cover as before.
+- After review (same day): the rows behind the cover line are rated with the spread (one candidate
+  list a pass, each spot asked once); in a grown area a spot inside the men's own ground is kept while
+  it is worth three quarters of the best further out (`core`); a ray whose far end is off the map or
+  over water counts for the must-see rule only, not towards the worth; the view cache holds 2048
+  spots. The button look: the press's look is set under the queue's lock; the widget's update
+  bracket is closed only when the hook opened it. Open: the look follows the first selected man,
+  the press the majority of his group; no offline test for the look.
 - Not done: cover places are not rated for view; upper floors; a kept man moving to a clearly better
   spot; height itself is not rated (only what is seen); the wood scene was not re-run.
 

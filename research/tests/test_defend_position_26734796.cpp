@@ -171,6 +171,14 @@ int main() {
                 unsigned even_high = 0;
                 for (unsigned i = 0; i < 4; ++i) even_high += p::area_spot(centre, ring, i, 4).y > 150.f;
                 assert(even_high < high);
+                // a grown area: a spot in the men's own ground is kept while it is worth three quarters
+                // of the best further out, and given up for one that is worth much more
+                for (const unsigned inner : {25u, 10u}) {
+                    const auto rim_best = [&](p::Vec3 at) { return std::hypot(at.x, at.y) > ring ? 30u : inner; };
+                    p::plan(centre, ring * 2, north, nullptr, 0, 4, 20.f, four.data(), 0.f, rim_best, 0, ring);
+                    for (unsigned i = 0; i < 4; ++i)
+                        assert((std::hypot(four[i].at.x, four[i].at.y) <= ring) == (inner == 25u));
+                }
                 // all spots about equally good: the even spread as it is
                 p::plan(centre, ring, north, nullptr, 0, 4, 20.f, four.data(), 0.f,
                         [](p::Vec3 at) { return at.y > 150.f ? 30u : 25u; });

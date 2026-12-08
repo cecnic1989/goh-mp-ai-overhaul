@@ -1780,12 +1780,11 @@ inline Address button_update(Address self) {
     const auto call = [&](unsigned slot) {
         reinterpret_cast<void (*)(Address)>(read<Address>(read<Address>(widget), slot))(widget);
     };
-    const auto flags = read<unsigned>(widget, 0x48);
-    if (!(flags & 0x10)) put(widget, 0x48, flags | 0x10), call(0x40);
+    const bool bracket = !(read<unsigned>(widget, 0x48) & 0x10); // else someone's bracket is open: left so
+    if (bracket) put(widget, 0x48, read<unsigned>(widget, 0x48) | 0x10), call(0x40);
     put(widget, 0x178, Byte{1});
     call(0x248);
-    put(widget, 0x48, read<unsigned>(widget, 0x48) & ~0x10u);
-    call(0x40);
+    if (bracket) put(widget, 0x48, read<unsigned>(widget, 0x48) & ~0x10u), call(0x40);
     return result;
 }
 // The squad switches its members' follow flag on (after a leader change, when it stops); the soldier's

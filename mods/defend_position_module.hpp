@@ -121,9 +121,10 @@ constexpr unsigned view_worth(unsigned clear) {
     if (ahead < view_enough) return 0;
     for (unsigned f = 0; f < std::size(view_fan); ++f)
         for (unsigned r = 0; r < std::size(view_ranges); ++r)
-            if (clear >> (f * 4 + r) & 1) worth += static_cast<unsigned>(view_ranges[r] / view_ranges[0]);
+            if (clear >> (f * std::size(view_ranges) + r) & 1) worth += static_cast<unsigned>(view_ranges[r] / view_ranges[0]);
     return worth;
 }
+static_assert(std::size(view_ranges) == 4 && std::size(view_fan) == 3); // the masks below and in the tests
 inline constexpr unsigned view_best = view_worth(0xfff);
 // A plain even spread is kept only when its worst spot is worth this share of the best spot around.
 inline constexpr float view_share = .75f;
@@ -133,12 +134,14 @@ inline constexpr float view_share = .75f;
 // else the spot's worth as a vantage point (`view_worth`; true counts as 1). Spots that see are
 // preferred, down to three quarters of the spacing, and among them the men take the best first;
 // a cover place is not asked (its object stands in the way by design).
+// `core`: see `fill` below; 0 = the whole area.
 // `held`: the first so many of `out` are given, the places of men who are in cover already and stay
 // there. The rest of the `n` are planned around them, as around any man in cover.
 template <class Sees>
 inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, unsigned count, unsigned n,
-                 float metre, Planned* out, float cover_within, Sees sees, unsigned held = 0) {
+                 float metre, Planned* out, float cover_within, Sees sees, unsigned held = 0, float core = 0.f) {
     cover_within = std::max(radius, cover_within);
+    core = core > 0 ? std::min(core, radius) : radius;
     const auto clear = [&](Vec3 at, unsigned made) {
         for (unsigned i = 0; i < made; ++i)
             if (std::hypot(out[i].at.x - at.x, out[i].at.y - at.y) < cover_gap * metre) return false;
@@ -172,7 +175,7 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
         out[made++] = {{best->at.x, best->at.y, centre.z}, true};
     }
     const auto worth = [&](Vec3 at) { return static_cast<float>(sees(at)); };
-    if (!made) { // no cover: the even spread as it is, if every man sees from his spot about as well
+    if (!made && core >= radius) { // no cover: the even spread as it is, if every man sees from his spot about as well
         float least = 0, most = 0; // as from the best spot there is
         for (unsigned i = 0; i < n; ++i) {
             out[i] = {area_spot(centre, radius, i, n), false};
@@ -199,37 +202,57 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
     // nobody's line of fire. Only an area too small for that brings the men closer together. Spots a man
     // can see from come first: every man on one at the full spacing or at three quarters of it; failing
     // that, as many as there are, and the rest of the men wherever there is room.
+    // `core`: the area the men stand in, when `radius` has been grown to find ground that sees. A spot
+    // inside it is taken while it is worth `view_share` of the best there is: nobody walks to the rim
+    // for a little more.
     const auto fill = [&](float tight, bool seeing) {
         const float apart = open_gap * tight;
+        // The spots a man may get, in the order they are taken when views do not count: the rows behind
+        // the cover line, then the fine even spread.
+        struct Spot {
+            Vec3 at;
+            float worth; // < 0: not asked yet
+        };
+        std::array<Spot, 64 + fine * 32> spots;
+        unsigned total = 0;
         const unsigned per_row = std::max(1u, static_cast<unsigned>(2 * radius / (abreast * tight * metre)));
-        for (unsigned row = 0; rows && made < n; ++row) {
+        for (unsigned row = 0; rows && total < 64; ++row) {
             const float back = line - (open_gap + behind * static_cast<float>(row)) * tight * metre;
             if (back < -radius) break;
-            for (unsigned k = 0; k < per_row && made < n; ++k) {
+            for (unsigned k = 0; k < per_row && total < 64; ++k) {
                 const float side =
                     (static_cast<float>(k) - static_cast<float>(per_row - 1) / 2 + (row % 2 ? .5f : 0.f)) * abreast *
                     tight * metre;
                 const Vec3 at{centre.x + facing.x * back + across.x * side,
                               centre.y + facing.y * back + across.y * side, centre.z};
-                if (std::hypot(back, side) <= radius && roomy(at, made, apart) && !masks(at) &&
-                    (!seeing || sees(at)))
-                    out[made++] = {at, false};
+                if (std::hypot(back, side) <= radius && !masks(at)) spots[total++] = {at, -1.f};
             }
         }
+        const unsigned row_spots = total;
+        for (unsigned i = 0; i < fine * n && total < spots.size(); ++i)
+            if (const Vec3 at = area_spot(centre, radius, i, fine * n); !front || !masks(at)) spots[total++] = {at, -1.f};
         for (const bool ahead : {false, true}) // behind the cover line before in front of it
-            while (made < n) { // the free spot that sees best, the one nearer the centre of equals
-                Vec3 best{};
-                float best_worth = 0;
-                for (unsigned i = 0; i < fine * n; ++i) {
-                    const Vec3 at = area_spot(centre, radius, i, fine * n);
-                    if (!(ahead || !rows || forward(at) <= line) || (front && masks(at)) || !roomy(at, made, apart))
+            while (made < n) { // the free spot that sees best; of equals the earlier one
+                const Spot* best = nullptr;
+                const Spot* inner = nullptr;
+                for (unsigned i = ahead ? row_spots : 0; i < total; ++i) {
+                    Spot& spot = spots[i];
+                    if ((!ahead && rows && i >= row_spots && forward(spot.at) > line) || !roomy(spot.at, made, apart))
                         continue;
-                    const float here = seeing ? worth(at) : 1.f;
-                    if (here > best_worth) best = at, best_worth = here;
-                    if (!seeing) break;
+                    if (!seeing) {
+                        best = &spot;
+                        break;
+                    }
+                    if (spot.worth < 0) spot.worth = worth(spot.at);
+                    if (spot.worth <= 0) continue;
+                    if (!best || spot.worth > best->worth) best = &spot;
+                    if (std::hypot(spot.at.x - centre.x, spot.at.y - centre.y) <= core &&
+                        (!inner || spot.worth > inner->worth))
+                        inner = &spot;
                 }
-                if (best_worth <= 0) break;
-                out[made++] = {best, false};
+                if (!best) break;
+                if (inner && inner->worth >= best->worth * view_share) best = inner;
+                out[made++] = {best->at, false};
             }
     };
     struct Pass {
@@ -635,7 +658,7 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
         s::Vec3 at;
         unsigned sees;
     };
-    std::array<Seen, 512> seen{};
+    static std::array<Seen, 2048> seen; // game thread only; three areas of spots fit
     unsigned seen_count = 0;
     const auto sees = [&](s::Vec3 at) {
         if (!view || !s::live_runtime(w)) return 1u;
@@ -643,9 +666,8 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
             if (seen[i].at.x == at.x && seen[i].at.y == at.y) return seen[i].sees;
         const unsigned clear = view(w, scout, at, has_facing ? facing : towards(origin, at, dir));
         const unsigned ok = policy::view_worth(clear);
-        log::write(log::Level::verbose, "DEFEND-VIEW at=(%.0f %.0f %.0f) clear=%03x worth=%u of %u",
-                   static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z), clear, ok,
-                   policy::view_best);
+        log::write(log::Level::verbose, "DEFEND-VIEW at=(%.0f %.0f) clear=%03x worth=%u of %u",
+                   static_cast<double>(at.x), static_cast<double>(at.y), clear, ok, policy::view_best);
         if (seen_count < seen.size()) seen[seen_count++] = {at, ok};
         return ok;
     };
@@ -672,7 +694,8 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
                                   ? survey(w, scout, origin, threat, !has_facing, out / metre, places.data(),
                                            static_cast<unsigned>(places.size()))
                                   : 0;
-        policy::plan(origin, area, facing, places.data(), seen_places, n, metre, wider_plan.data(), out, sees, held);
+        policy::plan(origin, area, facing, places.data(), seen_places, n, metre, wider_plan.data(), out, sees, held,
+                     radius);
         unsigned in_cover = 0, unseeing = 0;
         for (unsigned i = 0; i < n; ++i) {
             in_cover += wider_plan[i].cover;
@@ -837,15 +860,16 @@ inline bool pressed(Address action, Address selection) {
     if (list.valid(sizeof(Address), 4096))
         for (Address at = list.first; at != list.end && press.n < press.men.size(); at += sizeof(Address))
             if (const Address a = read<Address>(at); a && s::live_entity(a)) press.men[press.n++] = s::identity(a);
-    {
+    if (press.n) {
         std::lock_guard<std::mutex> lock(d::presses_mutex);
-        if (const unsigned k = d::press_count; press.n && k < d::presses.size())
+        if (const unsigned k = d::press_count; k < d::presses.size()) {
+            // The look until the press is answered: the opposite of the first man's now. Set before the
+            // press can be taken, under the lock that take_presses clears it under.
+            const unsigned id = press.men[0].id + 1;
+            d::pressed_on = !d::is_lit(id);
+            d::pressed_for = id;
             d::presses[k] = press, d::press_count = k + 1;
-    }
-    if (press.n) { // the look until the press is answered: the opposite of the first man's now
-        const unsigned id = press.men[0].id + 1;
-        d::pressed_on = !d::is_lit(id);
-        d::pressed_for = id;
+        }
     }
     ++stat_presses;
     return true;
@@ -882,7 +906,10 @@ inline void take_presses(const s::World& w) {
         d::toggle(w, taken[i]);
     }
     d::publish_lit();
-    d::pressed_for = 0;
+    {
+        std::lock_guard<std::mutex> lock(d::presses_mutex);
+        if (!d::press_count) d::pressed_for = 0; // a press that came in meanwhile keeps its look
+    }
 }
 // Call from the serial actor callback, for every actor.
 // For the game's idle regroup (see tactical_infantry::follower): a man holding a post, or sheltering
