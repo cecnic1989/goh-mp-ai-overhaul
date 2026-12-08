@@ -89,6 +89,8 @@ inline constexpr bool bush_prone = true;
 inline constexpr float engaged_within = 150.f;
 // A spot that cannot be reached (the map's edge, water): the nearest bush within this instead.
 inline constexpr float respot_within = 60.f;
+// A scout who knows of an enemy within this crawls his bounds instead of running them.
+inline constexpr float sneak_within = 120.f;
 inline constexpr unsigned breaks_most = 2, breaks_stop = 4; // after `breaks_stop` he stays and lies low
 inline unsigned spots(Vec3 centre, float radius, const Place* places, unsigned count, unsigned n, float metre, Spot* out) {
     struct Candidate {
@@ -904,11 +906,23 @@ inline void tick(const s::World& w, Address actor) {
         p->hop = hop;
         p->hop_hidden = hop_hidden;
         p->at_hide = false;
-        if ((p->low || p->crouched) && stand_up && live) p->low = p->crouched = false, stand_up(actor);
+        // An enemy he knows of within `sneak_within`: he crawls this stretch (spotted from half as far as
+        // a man on his feet; about 1 m/s). Not a long walk in one piece: that would take minutes.
+        const bool sneak = live && go_prone && (hop || policy::distance(at, goal) <= policy::hop_from * L) &&
+                           d::enemy_near(actor, policy::sneak_within * L);
+        if (sneak) {
+            if (!p->low) go_prone(actor);
+            p->low = true;
+            p->crouched = false;
+        } else if ((p->low || p->crouched) && stand_up && live) {
+            p->low = p->crouched = false;
+            stand_up(actor);
+        }
         p->state = State::moving;
         p->since = w.now;
         ++stat_hides;
-        note(!hop ? "to his spot" : hop_hidden ? "a bound to a hiding place" : "a bound across the open");
+        note(sneak ? (hop ? "crawling a bound" : "crawling to his spot")
+                   : !hop ? "to his spot" : hop_hidden ? "a bound to a hiding place" : "a bound across the open");
         break;
     }
     case State::moving: {

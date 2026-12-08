@@ -256,3 +256,14 @@ advantage of cover and moving"); agreed to the mod routing the scouts in place o
   else held him (a work in progress, a seat in a house) goes on to his spot when he is free
   (`busy_wait`); no more than `breaks_stop` 4 fall-backs in one posting. Not changed: the adopted
   fall-back bush is not checked against other scouts' spots at 20 m.
+
+### Crawling bounds (2026-12-08)
+- A man sent off lying crawls his order (seen: 33 m in 32 s, 59 m in 59 s; about 1 m/s). By the
+  spotting rule a crawling man is seen from 50 m, a walking one from 100 m.
+- `sneak_within` 120 m: a scout who knows of an enemy within that crawls the stretch he is sent on (a
+  bound, or the rest of his way when it is under `hop_from` 45 m); otherwise he goes on his feet. A long
+  walk in one piece is never crawled. Notes "crawling a bound" / "crawling to his spot".
+- `r6.sh sn1 assault 40 noenemy` (raiders set off while the scouts still move out): 5 crawled
+  stretches, 8 of 8 alive, `seen_by_enemy` 0-1 with one peak of 2. Sightings while on the move came
+  from 78 to 105 m (men on their feet, or still marked from an earlier sighting: once spotted a man
+  stays so to 100 m until the line of sight breaks).
