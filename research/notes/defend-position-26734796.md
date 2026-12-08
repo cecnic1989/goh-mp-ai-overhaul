@@ -93,8 +93,7 @@ who are all defending, it ends their defence.
   spots. The button look: the press's look is set under the queue's lock; the widget's update
   bracket is closed only when the hook opened it. Open: the look follows the first selected man,
   the press the majority of his group; no offline test for the look.
-- Not done: upper floors; height itself is not rated (only what is seen); the wood scene was not
-  re-run.
+- Not done: height itself is not rated (only what is seen); the wood scene was not re-run.
 
 ### Vantage points, step 2: cover rated for view, and who leaves cover (2026-12-07; owner: "if the
 ### units find a better position / vantage point it can move there")
@@ -159,6 +158,43 @@ who are all defending, it ends their defence.
     of it (the man behind it sees nothing to the front anyway).
 - Open: a man lying on a good open spot is not kept at a second press, so off and on reshuffles the
   men in the open.
+
+### Vantage points, step 3: upstairs windows (2026-12-07)
+- OWNER 2026-12-07 late: "we should be garrisoning buildings with good positions and vantage if this
+  button got clicked in a town". So at the press the machine gunner, the sniper, the anti-tank man
+  and then the riflemen (`garrison`) each take a free window on an upper floor within 20 m of the
+  squad's middle that looks towards the enemy: the sniper the highest, the others the nearest. The
+  submachine gunners and the medic stay on the ground (my choice: doors and approaches, and the
+  medic within reach of every man). Up to 32 windows are looked at. Host
+  hooks in `tu_infantry.cpp`: `windows` lists them, `window_order` builds the game's Board order
+  (`fn.board_order(piece, seat, 0)`), the module attaches it like a cover order (`cover_job`).
+- Found by walking the scene's entities: a wall piece has a link node with a parent (+0x560, +0x08)
+  and a placer whose seats are its windows. New measurement: the seat bone's matrix is at +0xA8,
+  position at +0xCC; its X axis points OUT of the window (dutch_mod07: east wall (1 0 0), north wall
+  (0 -1 0), south-facing wing (0 1 0)). A window counts when X . facing >= 0.5 and it is 2.5 m or
+  more above the ground under it. All-round: any side.
+- The man also gets a spot of the plan (one nobody took): if the order cannot be built, or the walk
+  is cut short, he goes there instead (`Post::upstairs`, one try).
+- In a window he is not `s::autonomous` (bit 28), so the defence orders him nothing more: no Hold
+  Position, no ducking, no digging. He is a member (`holding`) while he is within 6 m of the
+  window in plan view.
+- A man already in an upstairs window at the press is kept (`stays`), like a man in cover.
+- Checked in game (dutch_mod07 16 m from the squads, `defend_threat.py house none bags 900 noenemy
+  housenear`): machine gunner to (263 272) on the first upper floor, sniper to the same window one
+  floor up, both `holding` within 30 s; the other six in cover around the house. Second press: both
+  released and they stay upstairs. Third press: kept upstairs, `holding`. A move order: both come
+  down (z 25) and are released.
+- Garrison run (same scene, 8 men selected): 5 men in the house's 5 enemy-facing upstairs windows
+  (two floors), 2 submachine gunners and the medic in ground cover; off: all released, the five stay
+  upstairs; on again: the five `stays in his cover`, the three on the ground placed anew; move order:
+  everyone released and down.
+- After review: only a man with a free order slot is picked for a window (one the game's cover order
+  holds keeps his cover); a man whose order into the house ended without seating him goes to his
+  spare spot (`Post::aloft`, `seated`); a window post claims no ground cover place under it; the
+  wall-piece test checks the two pointers before reading through them.
+- Not checked: under fire; a damaged or destroyed wall piece; a house rotated off the axes (the
+  rule uses the bone's own axis, so it should hold); other house models; whether the squad's follow
+  logic ever pulls a man out of a window.
 
 ### The gesture and the ring (no longer Fortify's input; parked in `mods/area_marker.hpp` and
 ### `filemod/src/area_marker/` for a later order that sends men somewhere)

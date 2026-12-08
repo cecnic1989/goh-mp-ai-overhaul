@@ -113,6 +113,9 @@ inline constexpr float gap = 2.f, lane = 2.f; // metres
 inline constexpr float open_gap = 10.f, cover_gap = 5.f, behind = 9.f, abreast = 10.f;
 inline constexpr float close_rows = .3f; // the closest spacing, as a share of that: 3 m
 inline constexpr unsigned fine = 6; // spots of the even spread tried for a man in the open, per man
+// An upstairs window counts from this height above the ground under it (the ground floor's are the
+// cover search's), and when it looks towards the enemy: within 60 degrees (`window_arc`, a cosine).
+inline constexpr float upstairs_from = 2.5f, window_arc = .5f;
 inline constexpr float reach_most = 20.f; // how far from the centre the plan may look for cover, in metres
 inline constexpr float vantage_most = 40.f; // and for ground that sees, when the area has too little of it
 // What a spot sees: rays from a crouching man's eyes there to a standing man's chest at each of
@@ -431,6 +434,13 @@ inline Vec3 refuge(Vec3 from, Vec3 danger, Vec3 enemy, float distance) {
 }
 } // namespace policy
 
+// A window on an upper floor: a seat of one of a house's wall pieces (a house is boarded like a
+// vehicle). `at`: where a man stands in it.
+struct Window {
+    s::Identity piece{};
+    unsigned seat{};
+    s::Vec3 at{};
+};
 struct Post {
     enum class State : Byte { pending, moving, holding, sheltering, building };
     s::Identity man{};
@@ -464,7 +474,10 @@ struct Post {
     Tick idle{};             // holding, away from his place: since when with nothing to do; 0 = not
     Byte fetched{};          // how often he was sent back to his place from such an absence
     Tick ducked{};           // when he hit the deck for shells falling near; 0 = he is not down for shells
-    Address cover_job{}; // the game's own move-to-cover order while he walks to cover; compared, never read
+    bool upstairs{};     // he is to take `window`; cleared when that did not work: his spot then
+    bool aloft{};        // his place is a window upstairs (sent there, or kept there): no ground place is his
+    Window window{};
+    Address cover_job{}; // the game's own order while he walks to cover or into a house; compared, never read
     Tick settled{};      // when he got to his place
     bool built{};        // he has had his one try at digging in or putting up the tent
 };
@@ -481,6 +494,19 @@ inline Address (*cover_order)(const s::World&, Address actor, s::Vec3 spot, s::V
 // returns how many (at most `max`). Unset or 0: no cover is known.
 inline unsigned (*survey)(const s::World&, Address actor, s::Vec3 centre, s::Vec3 threat, bool all_round,
                           float radius, policy::Place* out, unsigned max) = nullptr;
+// Set by the host module: the free windows on upper floors within `within` metres of `centre`, on the
+// side of their house that faces along `facing` (no facing: any side); how many (at most `max`).
+inline unsigned (*windows)(const s::World&, s::Vec3 centre, float within, s::Vec3 facing, Window* out,
+                           unsigned max) = nullptr;
+// The game's own order that takes a man to that window, ready to attach; 0 when it is no longer free.
+inline Address (*window_order)(const s::World&, const Window&) = nullptr;
+// Who garrisons the upper floors, in the order they choose: the weapons that gain most from the view
+// first, then the riflemen. The submachine gunners and the medic stay on the ground: the doors and
+// the approaches, and every man within reach.
+inline constexpr policy::Role garrison[]{policy::Role::mg, policy::Role::sniper, policy::Role::at, policy::Role::rifle};
+inline constexpr unsigned windows_most = 32; // as many are looked at; a house has a dozen or two
+// Seated in something (a house's window, also a vehicle): the reason no module may order him.
+inline bool seated(Address actor) { return (read<unsigned>(actor, 0x1C0) >> 28) & 1; }
 // Set by the host module: from a crouching man's eyes at `at`, which rays of policy::view_fan x
 // view_ranges about `dir` (unit) are clear of ground, buildings and vehicles: one bit each, as
 // policy::view_worth reads them. Unset: all of them.
@@ -565,7 +591,7 @@ inline const Post* claimant{};
 inline float claim_radius{};
 inline bool taken(s::Vec3 place) {
     for (unsigned i = 0; i < post_count; ++i)
-        if (&posts[i] != claimant && near_xy(posts[i].goal, place, claim_radius)) return true;
+        if (&posts[i] != claimant && !posts[i].aloft && near_xy(posts[i].goal, place, claim_radius)) return true;
     return false;
 }
 // Places where a holding man was lost.
@@ -762,6 +788,14 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
     for (unsigned i = 0; i < n && at_cover && s::live_runtime(w); ++i) {
         policy::Place place{};
         const auto here = s::pos(men[i]);
+        // A man in an upstairs window (seated in the house: actor+0x1C0 bit 28, the reason no module
+        // may order him) has the best place there is: he keeps it.
+        if (s::Vec3 below = here; seated(men[i]) && s::ground(w, below) &&
+                                  here.z - below.z >= policy::upstairs_from * metre) {
+            wider_plan[held] = {{here.x, here.y, origin.z}, true};
+            stays[held++] = i;
+            continue;
+        }
         if (!s::autonomous(men[i], false) ||
             !policy::keeps_cover(roles[i], has_facing, (here.x - origin.x) * facing.x + (here.y - origin.y) * facing.y) ||
             !at_cover(w, men[i], origin, threat, !has_facing, stays_within, place))
@@ -838,6 +872,31 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
                 better = k, most = planned[k].worth;
         return better;
     };
+    // Upstairs windows near the squad's ground that look towards the enemy: the longest view there
+    // is, so in a town the squad garrisons the houses (`garrison`). The sniper takes the highest
+    // window, the others the nearest. Such a man keeps a spot of the plan (one nobody took) for when
+    // the window fails.
+    static std::array<Window, windows_most> wins; // game thread only
+    std::array<unsigned, max_men> window_of{}; // 1 + index into `wins`; 0 = none
+    std::array<bool, windows_most> window_taken{};
+    const unsigned win_count = windows && s::live_runtime(w)
+                                   ? windows(w, origin, policy::reach_most, has_facing ? facing : s::Vec3{},
+                                             wins.data(), static_cast<unsigned>(wins.size()))
+                                   : 0;
+    for (const Role role : garrison)
+        for (unsigned k = 0; k < n && win_count; ++k) {
+            // Only a man who can take the order now: one the game's cover order still holds keeps his cover.
+            if (roles[k] != role || placed[k] || !s::autonomous(men[k], false) || !s::free_slot(men[k])) continue;
+            unsigned best = win_count;
+            float best_cost = 0;
+            for (unsigned i = 0; i < win_count; ++i) {
+                const float cost = role == Role::sniper ? -wins[i].at.z : auto_smoke::distance2(s::pos(men[k]), wins[i].at);
+                if (!window_taken[i] && (best == win_count || cost < best_cost)) best = i, best_cost = cost;
+            }
+            if (best == win_count) break;
+            window_taken[best] = placed[k] = true;
+            window_of[k] = best + 1;
+        }
     unsigned moved = 0;
     for (const Role role : policy::by_claim) // the best spot to the weapon that claims first
         for (unsigned i = 0; i < held; ++i) {
@@ -885,6 +944,19 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
             if (best == n || d < best_d) best = k, best_d = d;
         }
         if (best != n) post_at(best, i);
+    }
+    for (unsigned k = 0; k < n; ++k) { // the men for the windows: a spot nobody took, and the window
+        if (!window_of[k]) continue;
+        unsigned spot = 0;
+        while (spot < n - 1 && used[spot]) ++spot; // as many spots are left as there are such men
+        post_at(k, spot);
+        if (auto* p = post_of(men[k])) {
+            p->upstairs = true;
+            p->window = wins[window_of[k] - 1];
+            log::write(log::Level::verbose, "DEFEND-WINDOW man=%u window=(%.0f %.0f %.0f) seat=%u",
+                       read<unsigned>(men[k], 0xC0), static_cast<double>(p->window.at.x),
+                       static_cast<double>(p->window.at.y), static_cast<double>(p->window.at.z), p->window.seat);
+        }
     }
     log::write(log::Level::verbose,
                "DEFEND-ASSIGN %s men=%u radius=%.1f metre=%.2f centre=(%.0f %.0f) facing=(%.2f %.2f) "
@@ -1267,6 +1339,7 @@ inline void tick(const s::World& w, Address actor) {
             // a later return to his place is the ordinary walk to it.
             p->stays = false;
             p->goal = at;
+            p->aloft = seated(actor);
             p->in_cover = true;
             p->cover_job = 0;
             note("stays in his cover");
@@ -1281,8 +1354,17 @@ inline void tick(const s::World& w, Address actor) {
             p->goal = p->spot;
             s::Vec3 found{};
             p->in_cover = false;
-            // His place in the plan is a cover place: the game's own order for the place right there.
-            if (p->cover && (p->cover_job = d::find_cover(w, actor, p, 1.5f, found))) {
+            // A window upstairs: the game's own order into the house (as the player's right-click on a
+            // window gives it). One try; after that his spot in the plan.
+            const bool up = std::exchange(p->upstairs, false) && !p->returns && window_order;
+            if (up && (p->cover_job = window_order(w, p->window))) {
+                s::attach(actor, p->cover_job);
+                p->goal = {p->window.at.x, p->window.at.y, at.z};
+                p->aloft = true;
+                p->in_cover = true;
+                walking("sent to an upstairs window");
+            } else if (p->cover && (p->cover_job = d::find_cover(w, actor, p, 1.5f, found))) {
+                // His place in the plan is a cover place: the game's own order for the place right there.
                 // He walks there and takes up the cover's posture and facing.
                 s::attach(actor, p->cover_job);
                 p->goal = found;
@@ -1323,7 +1405,14 @@ inline void tick(const s::World& w, Address actor) {
         }
         // The walk ended. Near the post: arrived. Elsewhere and idle: something cut it short. Elsewhere
         // under an order: the player gave another one.
-        if (d::near_xy(at, p->goal, 3.f * w.length)) {
+        if (p->aloft && !seated(actor)) {
+            // The order into the house ended and he is not in the window (under it, perhaps): his spot.
+            p->aloft = false;
+            if (s::free_slot(actor) && p->returns < 3 && ours())
+                again("did not get to the window, to his spot");
+            else
+                release("released");
+        } else if (d::near_xy(at, p->goal, 3.f * w.length)) {
             // In position. From here the mod's own infantry behaviour and the game take over: there is
             // no lock on the man.
             const bool open = !p->in_cover;

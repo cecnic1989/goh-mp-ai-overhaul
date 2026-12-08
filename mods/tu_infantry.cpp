@@ -225,6 +225,64 @@ void on_hooks_enabled(runtime::Address base) {
         pr::scope.actor = owner;
         return clear;
     };
+    // Upstairs windows. A house's wall pieces are entities of their own, linked to the house (link node
+    // at +0x560, its parent at +0x08), each with a placer (+0x568) whose seats are the windows: the
+    // layout the vehicle modules read (stride 0x298; resolved bone +0x240; flags +0x248, 0x200 = free;
+    // occupant +0x280; reservation +0x290). The bone's matrix is at +0xA8: its X axis points out of
+    // the window, its position follows at +0xCC (measured on dutch_mod07: the east wall's windows
+    // have X = (1 0 0), the north wall's (0 -1 0)).
+    static constexpr auto window_seats = [](runtime::Address piece) -> ai_support::Span {
+        if (auto_smoke::has_actor(piece)) return {};
+        const auto node = runtime::read<runtime::Address>(piece, 0x560);
+        const auto placer = runtime::read<runtime::Address>(piece, 0x568);
+        if (!runtime::is_plausible_ptr(node) || !runtime::is_plausible_ptr(placer) ||
+            !runtime::read<runtime::Address>(node, 0x08) || runtime::read<runtime::Address>(placer, 0x40) != piece)
+            return {};
+        const auto seats = ai_support::span(placer, 0x28);
+        return seats.first && seats.valid(0x298, 64) ? seats : ai_support::Span{};
+    };
+    static constexpr auto window_free = [](runtime::Address seat) {
+        return runtime::read<runtime::Address>(seat, 0x240) && runtime::read<unsigned>(seat, 0x248) == 0x200 &&
+               !runtime::read<runtime::Address>(seat, 0x280) && !runtime::read<runtime::Address>(seat, 0x290);
+    };
+    defend_position::windows = [](const ai_support::World& w, ai_support::Vec3 centre, float within,
+                                  ai_support::Vec3 facing, defend_position::Window* out, unsigned max) -> unsigned {
+        unsigned n = 0;
+        const bool any_side = facing.x == 0.f && facing.y == 0.f;
+        ai_support::entities(w, [&](runtime::Address piece) {
+            // A piece further off than this has no window in reach.
+            const auto origin = ai_support::pos(piece);
+            if (n == max || std::hypot(origin.x - centre.x, origin.y - centre.y) > (within + 30.f) * w.length) return;
+            const auto seats = window_seats(piece);
+            unsigned index = 0;
+            for (auto seat = seats.first; seat != seats.end && n < max; seat += 0x298, ++index) {
+                if (!window_free(seat)) continue;
+                const auto bone = runtime::read<runtime::Address>(seat, 0x240);
+                const auto outward = runtime::read<ai_support::Vec3>(bone, 0xA8);
+                const auto at = runtime::read<ai_support::Vec3>(bone, 0xCC);
+                ai_support::Vec3 below = at;
+                if (!std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.z) ||
+                    !std::isfinite(outward.x) || !std::isfinite(outward.y) ||
+                    std::hypot(at.x - centre.x, at.y - centre.y) > within * w.length ||
+                    !ai_support::ground(w, below) ||
+                    at.z - below.z < defend_position::policy::upstairs_from * w.length ||
+                    (!any_side &&
+                     outward.x * facing.x + outward.y * facing.y < defend_position::policy::window_arc))
+                    continue;
+                out[n++] = {ai_support::identity(piece), index, at};
+            }
+        });
+        return n;
+    };
+    defend_position::window_order = [](const ai_support::World& w, const defend_position::Window& window)
+        -> runtime::Address {
+        const auto piece = ai_support::resolve(w, window.piece);
+        const auto seats = window_seats(piece);
+        const auto seat = seats.first + std::size_t{window.seat} * 0x298;
+        if (!piece || !seats.first || seat >= seats.end || !window_free(seat)) return 0;
+        return ai_support::native<runtime::Address (*)(runtime::Address, runtime::Address, runtime::Byte)>(
+            runtime::table().fn.board_order)(piece, seat, 0);
+    };
     defend_position::stand_up = [](runtime::Address actor) { posture(actor, 0); };
     defend_position::go_prone = [](runtime::Address actor) { posture(actor, 1); };
     defend_position::crouch = [](runtime::Address actor) { posture(actor, 2); };
