@@ -72,6 +72,23 @@ who are all defending, it ends their defence.
   5 m apart, four in the open behind them, three foxholes after a minute; second press: `DEFEND-END
   men=8`, all eight released in the same tick.
 
+### Vantage points, step 1 (2026-12-07; owner: "best vantage points", "top of the hill")
+- A spot's view is now a worth, not pass/fail: rays to 40, 80, 120 and 200 m along three directions
+  (straight to the front and 0.5 rad to either side), one bit each from the host's `view`;
+  `policy::view_worth` = 0 unless two of the first three ranges straight ahead are clear (the old
+  rule), else the sum of the ranges seen in units of 40 m (33 at most).
+- `policy::plan`: men in the open take the free spot with the highest worth first (the one nearer the
+  centre among equals). With no cover, the plain even spread is kept only when its worst spot is worth
+  three quarters of the best spot around.
+- `assign`: while men in the open would see nothing, the plan is made again with the AREA grown 1.5
+  and 2 times (to 40 m from the centre at most, `vantage_most`); a wider plan is taken when it leaves
+  fewer men blind, or as many and more in cover.
+- Ridge scene, eight men behind a crest, before: 4 of 35 spots saw, two men on them, `blind=4`.
+  After: area 26 m, 72 spots asked, 19 see (worth 11 to 33), six men in the open on spots worth
+  11 to 33, `blind=0`; two men in cover as before.
+- Not done: cover places are not rated for view; upper floors; a kept man moving to a clearly better
+  spot; height itself is not rated (only what is seen); the wood scene was not re-run.
+
 ### The gesture and the ring (no longer Fortify's input; parked in `mods/area_marker.hpp` and
 ### `filemod/src/area_marker/` for a later order that sends men somewhere)
 - Press at the centre and drag: the ring grows with its edge under the cursor and stays that size. The

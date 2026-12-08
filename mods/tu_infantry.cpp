@@ -182,13 +182,18 @@ void on_hooks_enabled(runtime::Address base) {
         const pr::Vec3 from{at.x, at.y, at.z + policy::view_eye * w.length};
         // The scene query leaves out its owner: the scout, for the length of these rays.
         const auto owner = std::exchange(pr::scope.actor, actor);
-        unsigned clear = 0;
-        for (const float range : policy::view_ranges) {
-            ai_support::Vec3 mark{at.x + dir.x * range * w.length, at.y + dir.y * range * w.length, at.z};
-            ai_support::ground(w, mark); // over water the mark keeps the spot's own height
-            const pr::Vec3 to{mark.x, mark.y, mark.z + policy::view_mark * w.length};
-            // Men and soft things (a hedge, a wooden fence) do not count as in the way.
-            clear += pr::segment({0, 0, 0, 0, from, to, false}, nullptr, true);
+        unsigned clear = 0, bit = 0; // one bit a ray, see policy::view_worth
+        for (const float turn : policy::view_fan) {
+            const float c = std::cos(turn), s = std::sin(turn);
+            const ai_support::Vec3 way{dir.x * c - dir.y * s, dir.x * s + dir.y * c, 0};
+            for (const float range : policy::view_ranges) {
+                ai_support::Vec3 mark{at.x + way.x * range * w.length, at.y + way.y * range * w.length, at.z};
+                ai_support::ground(w, mark); // over water the mark keeps the spot's own height
+                const pr::Vec3 to{mark.x, mark.y, mark.z + policy::view_mark * w.length};
+                // Men and soft things (a hedge, a wooden fence) do not count as in the way.
+                if (pr::segment({0, 0, 0, 0, from, to, false}, nullptr, true)) clear |= 1u << bit;
+                ++bit;
+            }
         }
         pr::scope.actor = owner;
         return clear;

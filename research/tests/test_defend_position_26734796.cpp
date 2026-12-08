@@ -157,6 +157,27 @@ int main() {
                         assert(std::hypot(four[i].at.x - four[j].at.x, four[i].at.y - four[j].at.y) >=
                                p::open_gap * .75f * 20.f - .01f);
                 }
+                // every spot sees, the northern ones further: the men take the best of them, still apart
+                const auto north_best = [](p::Vec3 at) { return at.y > 150.f ? 30u : 10u; };
+                p::plan(centre, ring, north, nullptr, 0, 4, 20.f, four.data(), 0.f, north_best);
+                unsigned high = 0;
+                for (unsigned i = 0; i < 4; ++i) {
+                    high += four[i].at.y > 150.f;
+                    for (unsigned j = i + 1; j < 4; ++j)
+                        assert(std::hypot(four[i].at.x - four[j].at.x, four[i].at.y - four[j].at.y) >=
+                               p::open_gap * .75f * 20.f - .01f);
+                }
+                assert(high >= 2); // the even spread alone puts one man there at most
+                unsigned even_high = 0;
+                for (unsigned i = 0; i < 4; ++i) even_high += p::area_spot(centre, ring, i, 4).y > 150.f;
+                assert(even_high < high);
+                // all spots about equally good: the even spread as it is
+                p::plan(centre, ring, north, nullptr, 0, 4, 20.f, four.data(), 0.f,
+                        [](p::Vec3 at) { return at.y > 150.f ? 30u : 25u; });
+                for (unsigned i = 0; i < 4; ++i) assert(near_value(four[i].at.x, p::area_spot(centre, ring, i, 4).x));
+                // a spot's worth: nothing without two of the first three ranges straight ahead
+                static_assert(p::view_worth(0xfff) == 3 * (1 + 2 + 3 + 5) && p::view_worth(0x001) == 0 &&
+                              p::view_worth(0xff0) == 0 && p::view_worth(0x003) == 3 && p::view_worth(0x00f) == 11);
                 // nowhere sees: the even spread all the same
                 p::plan(centre, ring, north, nullptr, 0, 4, 20.f, four.data(), 0.f, [](p::Vec3) { return false; });
                 for (unsigned i = 0; i < 4; ++i) assert(near_value(four[i].at.x, p::area_spot(centre, ring, i, 4).x));

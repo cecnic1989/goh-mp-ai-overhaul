@@ -104,15 +104,35 @@ inline constexpr float open_gap = 10.f, cover_gap = 5.f, behind = 9.f, abreast =
 inline constexpr float close_rows = .3f; // the closest spacing, as a share of that: 3 m
 inline constexpr unsigned fine = 6; // spots of the even spread tried for a man in the open, per man
 inline constexpr float reach_most = 20.f; // how far from the centre the plan may look for cover, in metres
-// What a man in the open must see: `view_enough` of the `view_ranges` (metres out towards the enemy,
-// a standing man's chest there) from a crouching man's eyes at his spot.
-inline constexpr float view_ranges[]{40.f, 80.f, 120.f};
+inline constexpr float vantage_most = 40.f; // and for ground that sees, when the area has too little of it
+// What a spot sees: rays from a crouching man's eyes there to a standing man's chest at each of
+// `view_ranges` (metres out) along each of `view_fan` (radians off the way to the enemy). A man in the
+// open must see `view_enough` of the first three ranges straight ahead. A spot's worth as a vantage
+// point is the sum of the ranges it sees to over the whole fan, in units of the first: a crest or a
+// forward slope sees further and wider than a hollow (`view_worth`; `view_best` is the most).
+inline constexpr float view_ranges[]{40.f, 80.f, 120.f, 200.f};
+inline constexpr float view_fan[]{0.f, -.5f, .5f};
 inline constexpr float view_eye = .9f, view_mark = 1.f;
 inline constexpr unsigned view_enough = 2;
+// `clear`: bit (fan * 4 + range) set for a ray that is clear. 0 when the spot fails the must-see rule.
+constexpr unsigned view_worth(unsigned clear) {
+    unsigned ahead = 0, worth = 0;
+    for (unsigned r = 0; r < 3; ++r) ahead += clear >> r & 1;
+    if (ahead < view_enough) return 0;
+    for (unsigned f = 0; f < std::size(view_fan); ++f)
+        for (unsigned r = 0; r < std::size(view_ranges); ++r)
+            if (clear >> (f * 4 + r) & 1) worth += static_cast<unsigned>(view_ranges[r] / view_ranges[0]);
+    return worth;
+}
+inline constexpr unsigned view_best = view_worth(0xfff);
+// A plain even spread is kept only when its worst spot is worth this share of the best spot around.
+inline constexpr float view_share = .75f;
 // `cover_within`: cover may be taken this far from the centre (the plan looks further out
 // for it when the area holds too little); the men in the open always lie inside `radius`.
-// `sees(at)`: can a man in the open at `at` see towards the enemy? A spot that does is preferred, down
-// to three quarters of the spacing; a cover place is not asked (its object stands in the way by design).
+// `sees(at)`: what a man in the open at `at` sees towards the enemy: 0 (or false) when not enough,
+// else the spot's worth as a vantage point (`view_worth`; true counts as 1). Spots that see are
+// preferred, down to three quarters of the spacing, and among them the men take the best first;
+// a cover place is not asked (its object stands in the way by design).
 // `held`: the first so many of `out` are given, the places of men who are in cover already and stay
 // there. The rest of the `n` are planned around them, as around any man in cover.
 template <class Sees>
@@ -151,13 +171,16 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
         if (best_d <= radius) line = lined ? std::max(line, forward(best->at)) : forward(best->at), lined = true;
         out[made++] = {{best->at.x, best->at.y, centre.z}, true};
     }
-    if (!made) { // no cover: the even spread as it is, if every man sees from his spot
-        bool all = true;
+    const auto worth = [&](Vec3 at) { return static_cast<float>(sees(at)); };
+    if (!made) { // no cover: the even spread as it is, if every man sees from his spot about as well
+        float least = 0, most = 0; // as from the best spot there is
         for (unsigned i = 0; i < n; ++i) {
             out[i] = {area_spot(centre, radius, i, n), false};
-            all = all && sees(out[i].at);
+            const float here = worth(out[i].at);
+            least = i ? std::min(least, here) : here;
         }
-        if (all) return;
+        for (unsigned i = 0; least > 0 && i < fine * n; ++i) most = std::max(most, worth(area_spot(centre, radius, i, fine * n)));
+        if (least > 0 && least >= most * view_share) return;
     }
     // Nobody is placed outside the area: it is the squad's ground. And nobody in front of a man
     // in cover, in his line of fire (`lane` to either side); behind the foremost cover is the rule.
@@ -194,11 +217,19 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
             }
         }
         for (const bool ahead : {false, true}) // behind the cover line before in front of it
-            for (unsigned i = 0; i < fine * n && made < n; ++i) {
-                const Vec3 at = area_spot(centre, radius, i, fine * n);
-                if ((ahead || !rows || forward(at) <= line) && (!front || !masks(at)) && roomy(at, made, apart) &&
-                    (!seeing || sees(at)))
-                    out[made++] = {at, false};
+            while (made < n) { // the free spot that sees best, the one nearer the centre of equals
+                Vec3 best{};
+                float best_worth = 0;
+                for (unsigned i = 0; i < fine * n; ++i) {
+                    const Vec3 at = area_spot(centre, radius, i, fine * n);
+                    if (!(ahead || !rows || forward(at) <= line) || (front && masks(at)) || !roomy(at, made, apart))
+                        continue;
+                    const float here = seeing ? worth(at) : 1.f;
+                    if (here > best_worth) best = at, best_worth = here;
+                    if (!seeing) break;
+                }
+                if (best_worth <= 0) break;
+                out[made++] = {best, false};
             }
     };
     struct Pass {
@@ -362,8 +393,9 @@ inline Address (*cover_order)(const s::World&, Address actor, s::Vec3 spot, s::V
 // returns how many (at most `max`). Unset or 0: no cover is known.
 inline unsigned (*survey)(const s::World&, Address actor, s::Vec3 centre, s::Vec3 threat, bool all_round,
                           float radius, policy::Place* out, unsigned max) = nullptr;
-// Set by the host module: from a crouching man's eyes at `at`, how many of policy::view_ranges along
-// `dir` (unit) are in plain view: no ground, building or vehicle in between. Unset: all of them.
+// Set by the host module: from a crouching man's eyes at `at`, which rays of policy::view_fan x
+// view_ranges about `dir` (unit) are clear of ground, buildings and vehicles: one bit each, as
+// policy::view_worth reads them. Unset: all of them.
 inline unsigned (*view)(const s::World&, Address actor, s::Vec3 at, s::Vec3 dir) = nullptr;
 // Set by the host module: is this man at a cover place the plan itself would use (same test as the
 // survey: it screens him from the threat, and is no bare hiding place outdoors), within `within`
@@ -601,18 +633,19 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
     // What each spot in the open can see, asked once a spot. All-round, a man looks straight out.
     struct Seen {
         s::Vec3 at;
-        bool sees;
+        unsigned sees;
     };
     std::array<Seen, 512> seen{};
     unsigned seen_count = 0;
     const auto sees = [&](s::Vec3 at) {
-        if (!view || !s::live_runtime(w)) return true;
+        if (!view || !s::live_runtime(w)) return 1u;
         for (unsigned i = 0; i < seen_count; ++i)
             if (seen[i].at.x == at.x && seen[i].at.y == at.y) return seen[i].sees;
         const unsigned clear = view(w, scout, at, has_facing ? facing : towards(origin, at, dir));
-        const bool ok = clear >= policy::view_enough;
-        log::write(log::Level::verbose, "DEFEND-VIEW at=(%.0f %.0f) clear=%u", static_cast<double>(at.x),
-                   static_cast<double>(at.y), clear);
+        const unsigned ok = policy::view_worth(clear);
+        log::write(log::Level::verbose, "DEFEND-VIEW at=(%.0f %.0f %.0f) clear=%03x worth=%u of %u",
+                   static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z), clear, ok,
+                   policy::view_best);
         if (seen_count < seen.size()) seen[seen_count++] = {at, ok};
         return ok;
     };
@@ -625,19 +658,29 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
             wider_plan[held] = {{at.x, at.y, origin.z}, true};
             stays[held++] = i;
         }
-    unsigned found = 0, covered = 0;
+    // The plan for the area itself first. Then twice more, looking further out: for cover (to
+    // `reach_most`), and, while men in the open would see nothing from their spots, for ground that
+    // sees (the area itself grows, to `vantage_most`: a crest or a forward slope nearby). A wider plan
+    // is taken when it leaves fewer men blind, or as many and more of them in cover.
+    unsigned found = 0, covered = 0, blind = 0;
     float reach = radius;
     for (const float wider : {1.f, 1.5f, 2.f}) {
         const float out = std::min(radius * wider, std::max(radius, policy::reach_most * metre));
+        const float area = wider > 1.f && blind ? std::min(radius * wider, std::max(radius, policy::vantage_most * metre))
+                                                : radius;
         const unsigned seen_places = survey && s::live_runtime(w)
                                   ? survey(w, scout, origin, threat, !has_facing, out / metre, places.data(),
                                            static_cast<unsigned>(places.size()))
                                   : 0;
-        policy::plan(origin, radius, facing, places.data(), seen_places, n, metre, wider_plan.data(), out, sees, held);
-        unsigned in_cover = 0;
-        for (unsigned i = 0; i < n; ++i) in_cover += wider_plan[i].cover;
-        if (wider == 1.f || in_cover > covered) planned = wider_plan, reach = out, found = seen_places, covered = in_cover;
-        if (covered == n || !survey || out >= policy::reach_most * metre) break;
+        policy::plan(origin, area, facing, places.data(), seen_places, n, metre, wider_plan.data(), out, sees, held);
+        unsigned in_cover = 0, unseeing = 0;
+        for (unsigned i = 0; i < n; ++i) {
+            in_cover += wider_plan[i].cover;
+            unseeing += !wider_plan[i].cover && !sees(wider_plan[i].at);
+        }
+        if (wider == 1.f || unseeing < blind || (unseeing == blind && in_cover > covered))
+            planned = wider_plan, reach = std::max(out, area), found = seen_places, covered = in_cover, blind = unseeing;
+        if (covered == n || (!blind && (!survey || out >= policy::reach_most * metre))) break;
     }
     unsigned covers = 0;
     const auto post_at = [&](unsigned man, unsigned spot) {
@@ -696,8 +739,6 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
         }
         if (best != n) post_at(best, i);
     }
-    unsigned blind = 0; // men in the open who do not see towards the enemy from their spot
-    for (unsigned i = 0; i < n; ++i) blind += !planned[i].cover && !sees(planned[i].at);
     log::write(log::Level::verbose,
                "DEFEND-ASSIGN %s men=%u radius=%.1f metre=%.2f centre=(%.0f %.0f) facing=(%.2f %.2f) "
                "threat=(%.0f %.0f) places=%u cover=%u open=%u enemy_seen_by=%u spots_looked=%u blind=%u stayed=%u",
