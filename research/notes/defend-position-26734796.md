@@ -843,3 +843,7 @@ sharing cover claims with tactical infantry, an offline fixture for
 - Review of that: `others` now holds only men within the area plus 40 m, at their places (a man in a
   refuge counts at his place, a man upstairs not at all), so a defence elsewhere on the map no longer
   changes this squad's layout.
+- Wood scene, one man in twelve "released" (runs wood and `wd2`): his cover place lay 3.5 m off and
+  three walks ended without a step, so he dropped out of the defence. Now a man whose three walks ended
+  within 15 m of his place takes the ground he stands on as an open place (prone, Hold, a foxhole
+  later). Run `wd3`: nobody released, two men took that way, one of them dug in.

@@ -1498,7 +1498,12 @@ inline void tick(const s::World& w, Address actor) {
                 again("did not get to the window, to his spot");
             else
                 release("released");
-        } else if (d::near_xy(at, p->goal, 3.f * w.length)) {
+        } else if (const bool stuck = p->returns >= 3 && s::free_slot(actor) && !(on_errand && on_errand(actor)) &&
+                                      d::near_xy(at, p->goal, 15.f * w.length);
+                   stuck || d::near_xy(at, p->goal, 3.f * w.length)) {
+            // Three walks that ended short of a place close by (seen in a wood: a cover place 3.5 m off
+            // that no walk got him to): where he stands is his place, in the open.
+            if (stuck) p->goal = at, p->in_cover = false, note("cannot get to his cover: takes the place he stands on");
             // In position. From here the mod's own infantry behaviour and the game take over: there is
             // no lock on the man.
             const bool open = !p->in_cover;
