@@ -131,6 +131,9 @@ inline void (*crouch)(Address actor) = nullptr;
 inline void (*set_fire_mode)(Address actor, unsigned mode) = nullptr;
 // True for a man in a Fortify position: he is that module's.
 inline bool (*fortified)(Address actor) = nullptr;
+// The Recon button pressed for a man in a Fortify position: that ends for him, as for any order of
+// the player's (the newer of the two buttons wins, either way round).
+inline void (*leave_fortify)(Address actor) = nullptr;
 
 namespace detail {
 inline constexpr unsigned max_men = 32;
@@ -480,6 +483,8 @@ inline void toggle(const s::World& w, const Press& press) {
         log::write(log::Level::verbose, "RECON-END men=%u", n);
         return;
     }
+    if (leave_fortify)
+        for (unsigned i = 0; i < n; ++i) leave_fortify(men[i]);
     assign(w, men.data(), n, next_group++);
 }
 // Twice a second: a group whose men have all stopped after a move of the player's spreads out again

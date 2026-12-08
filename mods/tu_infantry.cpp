@@ -204,6 +204,7 @@ void on_hooks_enabled(runtime::Address base) {
         const auto* p = defend_position::detail::post_of(actor);
         return p && !p->commanded && !p->stood_down;
     };
+    recon_area::leave_fortify = defend_position::on_command;
     // The game's fire mode (brain+0x398 bits 10-11), stored as the game's own command for the panel
     // button stores it (0xB9A7FF: a masked store, nothing else). Only ever for the local player's own
     // men, at his press of the Recon button, in single-player, and given back when the recon ends.

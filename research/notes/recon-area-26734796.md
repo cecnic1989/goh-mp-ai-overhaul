@@ -191,3 +191,12 @@ advantage of cover and moving"); agreed to the mod routing the scouts in place o
 - Not changed: he gets up and runs also with the spotter very close; a scout behind shielding cover
   leaves it for a bush; the fall-back bush is judged against one enemy only; `taken()` knows other
   scouts' goals, not the spots they still walk to.
+
+### Recon and Fortify on the same men (`rf.sh`, 2026-12-08)
+- Recon then Fortify: all 8 scouts released ("in a Fortify position"), the defence takes them.
+- Fortify then Recon did nothing (the scouts were released again at once, the men stayed fortified).
+  Now the Recon press ends the defence for those men first (`leave_fortify` = the defence's
+  `on_command`): 8 posts released as for a player's order, 8 scouts sent. The newer button wins.
+- Also seen: with raiders arriving after the spread (`r6.sh rb3 assault 130 noenemy`) one scout fell
+  back, stayed away 57 s and returned; 8 of 8 alive. Pressed in a firefight (enemy within 60 m at the
+  press) the men go to ground where they are and only some move off: nothing done about that.
