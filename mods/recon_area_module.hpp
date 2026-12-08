@@ -886,8 +886,11 @@ inline void tick(const s::World& w, Address actor) {
             }
         }
         if (p->alarmed && !(p->refuge && p->hop_hidden)) lie_down(); // falling back, he runs
-        const bool there = policy::distance(at, p->goal) <= 2.5f * L;
+        // At his place: his walk has ended near it, or he is on it. (Not at 2.5 m while he still walks:
+        // seen in game, that left him standing in front of his bush instead of in it.)
         const bool stopped = !live || (s::free_slot(actor) && ours());
+        const float off = policy::distance(at, p->goal);
+        const bool there = off <= .8f * L || (stopped && off <= 2.5f * L);
         if (!there && !stopped && w.now - p->since < w.duration(90.f)) break;
         if (!there && stopped && w.now - p->since < w.duration(1.5f)) break; // the order has not begun
         if (!there && !stopped && live) { // still walking after a minute and a half: the walk ends here

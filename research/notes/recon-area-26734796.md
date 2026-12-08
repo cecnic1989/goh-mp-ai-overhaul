@@ -209,3 +209,12 @@ advantage of cover and moving"); agreed to the mod routing the scouts in place o
   him out to `engaged_within` (150 m), not only within 50 m. Two runs of `r6.sh assault 130 noenemy`:
   8 of 8 alive both times, one fall-back each, `seen_by_enemy` peaks 2 (3 before).
 - Owner: keep spacing between squads in mind for the tactical attack move with several squads (later).
+
+### A scout looked at on screen (2026-12-08)
+- Tooling: `DT_LOOK="x,y[,dist]"` with `cam2` makes the sandbox's one camera cut come at START and look
+  at that point (`local-work/defend_threat.py`); `rv.sh <run> x y dist` runs a two-man recon and shoots
+  at 125/150/185 s. The cut shows up some 20 s after START on the wall clock.
+- Seen: the scout stood upright-crouched 2.5 m in front of his bush, in the open. Cause: arrival was
+  "within 2.5 m", checked while he still walked, and `settle` ends his order there. Now: within 0.8 m,
+  or within 2.5 m once his walk has ended. Seen after: crouched inside the bush, 0.8 m from its origin.
+  Village again 11 of 12 in bushes.
