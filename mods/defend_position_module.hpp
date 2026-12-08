@@ -1579,7 +1579,8 @@ inline void tick(const s::World& w, Address actor) {
             // ahead (men far out on a wide line would turn their works in towards it).
             const bool fronted = p->front.x != 0.f || p->front.y != 0.f;
             const s::Vec3 towards = fronted ? policy::along(where, p->front, 2.f * L)
-                                            : policy::outward(p->threat, where, -2.f * L, where);
+                                            : policy::outward(p->centre, where, 2.f * L,
+                                                              policy::outward(p->threat, where, -2.f * L, where));
             if (!action || !build::may(action, actor) || !build::has_tool(action, actor) ||
                 !build::start(action, actor, where, towards))
                 return false;
@@ -1819,6 +1820,9 @@ inline void tick(const s::World& w, Address actor) {
             p->in_cover = true;
             walking("work done, taking the cover at his place");
         } else {
+            // His own work may not offer its places yet (seen: one digger in three found none at this
+            // moment): looked for again from his place, for some seconds.
+            if (!helped && !p->in_cover) p->hole_ready = w.now ? w.now : 1;
             again("work done, back to his place");
             p->returns = 0;
         }

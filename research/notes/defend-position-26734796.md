@@ -823,3 +823,12 @@ sharing cover claims with tactical infantry, an offline fixture for
   fronted post begins every work towards `where + front`: parallel. All-round posts are unchanged
   (straight out from the centre). Seen in game (`t58b.sh`, facing west): four foxholes in view,
   every sandbag rim on the west side. Cover is still taken against the threat point.
+- Later the same day, with 15 m spacing and parallel works (`f.sh`): hill 12 men (9 cover, 3 open,
+  3 foxholes), village 12 of 12 in cover (4 at upstairs windows), winter wood 12 of 12 in cover; hill
+  under 105 mm shelling: all 12 at their places afterwards (14 hit-the-deck, 13 up again); hill with a
+  tank: 11 at their places, one rifleman walked 40 m towards the tank on an order that is not the
+  defence's (left alone: no-conflict rule).
+- Fixed on the way: a digger in three found no cover place in his own fresh foxhole at the moment the
+  work ended and lay beside it; he now looks again from his place for some seconds (`hole_ready`)
+  and gets in (seen on the hill). All-round, a foxhole dug for a neighbour faced the digger's threat
+  point; it now faces straight out from the centre through the work.
