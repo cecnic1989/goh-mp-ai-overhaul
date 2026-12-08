@@ -267,7 +267,7 @@ cover to a crouch, posture 2; a man in the open stays prone); enemy armour withi
 weapon: out of its sight; a man lost beside him: ask for a better place; else stay. Nobody runs while
 shells fall.
 - Shells and armour are ON by default (owner, 2026-12-07); `[testing] defend_react` in the INI chooses
-  others for a test (bits: 1 shells, 2 armour, 4 losses, 8 foxholes, 16 medic tent; default 11: the
+  others for a test (bits: 1 shells, 2 armour, 4 losses, 8 foxholes, 16 medic tent; default 11 then, 15 since the loss reaction of the same evening: the
   tent is off by the owner's decision of 2026-12-07, it spends a kit on every Defend order, the mod
   chooses the spot, and its use as a supply point is unproven; read live). Losses is untested and off.
 - Heavy impacts come from hit_the_dirt's queue (`next_shell`): signal type 5, radius 200 for a 105 mm
@@ -297,8 +297,38 @@ shells fall.
   changed sides of their bags after the tank had driven through; 1 man lost. The original mod smokes
   the position against the tank, so screenshots show little: read the log.
 
+### Reacting defence, 2026-12-07 late
+- Losses are ON by default now (`defend_react` 15). Measured first: with the men 5 to 10 m apart the
+  old reaction (a man within 4 m of a loss asks for a better place) never fires (two shelling runs,
+  2 and 5 losses, no shift).
+- New, `policy::may_refill`: cover a lost man held on the ground is taken over by the nearest man
+  lying in the open (also one in a foxhole): a place lost 60 s to 10 min ago, nobody of the defence
+  engaging an enemy, one man at a time, 30 s between looks. His spot becomes the lost place;
+  `find_cover` within 1.5 m; Hold Position is lifted for the walk and set again on arrival. A place
+  another member holds or walks to is no gap; an entry is dropped when the cover itself is gone.
+- In game (`sandbox shell bags 70 noenemy`, 105 mm): one man lost at the sandbags, 71 s later a man
+  from the rear "moving up to the cover a lost man held", in position 10 s after that, mode 1. With
+  150 mm shells: four men lost at the bags, "no cover left where a man was lost" (the bags were hit
+  too). With the three passive enemy riflemen of the scene in view nobody moves up: every man is
+  engaging them all the time.
+- Tank visit (`sandbox tankback bags 60 noenemy imp`): men without cover from it get out of its sight,
+  shelter, and 60 s after it has gone "quiet again, returning to his place"; seen in two runs. In the
+  first the anti-tank man was lost at the sandbags and a man from the rear took his cover over.
+- After review: the take-over waits while any man of the defence is engaging an enemy (not only
+  the man himself); a gap is not consumed when the man sets off (a place a member holds or walks to
+  is skipped instead), so it is offered again if he does not get there; `shifting` is cleared when
+  an errand takes a man mid-walk. The take-over was not seen again after these changes: the two
+  later runs had no loss at a cover place.
+- Men on their way no longer drop out: the game turns a man to face an enemy he sees, which ends
+  the walk with a busy order slot; that released him (3 of 7 men in an assault run). He is sent
+  again now (three times at most), and a busy man waits up to 15 s in `pending` whatever the count:
+  the player's own orders end a post through `commanded`, so a busy slot is the game's doing.
+- A man on one of the mod's errands at the press or on his way waits and is sent afterwards.
+- Assault run after that (10 enemy infantry on the sandbags): the four men selected all held their
+  places for four minutes; no man of ours was lost.
+
 ### Not done yet
-- The loss reaction is wired to the decision function but untested with it; squad re-plan.
+- A re-plan of the whole squad after losses (only single gaps in the cover are filled).
 - Return from a refuge when the armour has gone (60 s quiet) has not been seen in a test yet.
 - A man in cover sometimes shifts a few metres on his own (seen: one anti-tank man, 3 m after 37 s).
 - A medic or a man on a mod errand when the order is given is released and not posted again.

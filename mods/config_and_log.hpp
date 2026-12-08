@@ -116,9 +116,9 @@ struct Settings {
     bool hot_reload{false};
     std::uint32_t restart_seq{0};
     std::uint32_t quit_seq{0};
-    // Defend position, a sum of: 1 shells, 2 armour, 4 losses (under test), 8 foxholes, 16 medic tent.
-    // Default 11: shells, armour and foxholes.
-    std::uint32_t defend_react{11};
+    // Defend position, a sum of: 1 shells, 2 armour, 4 losses, 8 foxholes, 16 medic tent.
+    // Default 15: all but the tent.
+    std::uint32_t defend_react{15};
     std::string auto_mission;
     LogLevel log_level{LogLevel::summary};
     std::string log_filename{"goh_ai.log"};

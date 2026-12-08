@@ -355,7 +355,7 @@ void with_actor_quant(runtime::Address actor, ActorQuantNextFn next, void* ctx) 
     };
     if (!present()) return;
     if (config::active().modules.defend_position) {
-        // Default 11: shells, armour and foxholes on. [testing] defend_react in the INI chooses others.
+        // Default 15: shells, armour, losses and foxholes on. [testing] defend_react in the INI chooses others.
         const auto react = config::active().defend_react;
         defend_position::react_shells = react & 1;
         defend_position::react_armour = react & 2;

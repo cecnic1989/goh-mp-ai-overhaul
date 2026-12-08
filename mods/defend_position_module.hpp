@@ -385,6 +385,14 @@ inline constexpr unsigned fetch_most = 3;
 inline bool may_shift(bool beside_loss, bool looked_recently, bool another_moving, bool orderable) {
     return beside_loss && !looked_recently && !another_moving && orderable;
 }
+// Cover a lost man held is taken over by a man lying in the open (in a foxhole too: the front comes
+// first), so the position keeps its front: a place lost at least loss_seconds and at most refill_most
+// ago, while no man of the defence is engaging an enemy, and under the same care as a shift (one man
+// at a time, no second look for shift_seconds).
+inline constexpr float refill_most = 600.f;
+constexpr bool may_refill(bool in_open, bool fighting, bool looked_recently, bool another_moving, bool orderable) {
+    return in_open && !fighting && !looked_recently && !another_moving && orderable;
+}
 // The soldier's own decision, taken every tick while he holds his place; the first that applies wins.
 // (The player's order comes before all of it: see tick.) What he notices:
 struct Senses {
@@ -599,6 +607,8 @@ struct Loss {
     s::Vec3 at{};
     Tick when{};
     bool live{};
+    s::Vec3 centre{}; // of his defence
+    bool cover{};     // he held a cover place on the ground: one to take over (`may_refill`)
 };
 inline std::array<Loss, 16> losses{};
 inline unsigned next_loss{};
@@ -643,7 +653,8 @@ inline void sweep(const s::World& w) {
         const auto man = s::resolve(w, posts[i].man);
         if (man && !s::dead_human(man)) continue;
         if (posts[i].state == Post::State::holding) {
-            losses[next_loss++ % losses.size()] = {posts[i].goal, w.now, true};
+            losses[next_loss++ % losses.size()] = {posts[i].goal, w.now, true, posts[i].centre,
+                                                   posts[i].in_cover && !posts[i].aloft};
             ++stat_losses;
             log::write(log::Level::verbose, "DEFEND-LOSS at=(%.0f %.0f)", static_cast<double>(posts[i].goal.x),
                        static_cast<double>(posts[i].goal.y));
@@ -1380,9 +1391,12 @@ inline void tick(const s::World& w, Address actor) {
             // hold him): he keeps the cover he has, as a member of the defence.
             p->kept = false;
             p->stays = true;
-        } else if (w.now - p->since > w.duration(p->returns ? 2.f : 15.f)) {
-            // Still busy with something else. A man being sent BACK to his post who is busy this long
-            // has a new order from the player: let him go at once, or he would be fetched back later.
+        } else if (on_errand && on_errand(actor)) {
+            // On one of the mod's own errands (the medic at a wounded man), when the defence began or
+            // on his way: he is sent to his place when that is done.
+            p->since = w.now;
+        } else if (w.now - p->since > w.duration(15.f)) {
+            // Still busy with something else (not the player's order: that ends the post at once).
             release(p->returns ? "released by another order" : "lapsed");
         }
         break;
@@ -1408,7 +1422,7 @@ inline void tick(const s::World& w, Address actor) {
         if (p->aloft && !seated(actor)) {
             // The order into the house ended and he is not in the window (under it, perhaps): his spot.
             p->aloft = false;
-            if (s::free_slot(actor) && p->returns < 3 && ours())
+            if (p->returns < 3)
                 again("did not get to the window, to his spot");
             else
                 release("released");
@@ -1437,15 +1451,18 @@ inline void tick(const s::World& w, Address actor) {
             p->since = p->settled = w.now;
             p->shifting = false;
             p->returns = 0;
-        } else if (s::free_slot(actor) && p->returns < 3 && ours()) {
-            again("interrupted, sent again");
         } else if (on_errand && on_errand(actor)) {
             // One of the mod's own errands took him on the way (the medic to a wounded man): he is a
             // member all the same, away from his place. The rules for that send him there afterwards.
             note("on an errand before he got to his place");
+            p->shifting = false; // or nobody else of the defence would move while he is away
             p->needs_hold = true;
             p->state = Post::State::holding;
             p->since = p->settled = w.now;
+        } else if (p->returns < 3) {
+            // Cut short: by the game's own doing (it turns a man to face an enemy he has seen, measured:
+            // 3 of 7 men on their way when an attack began), not the player's. Sent again when he is free.
+            again("interrupted, sent again");
         } else {
             release("released");
         }
@@ -1562,7 +1579,49 @@ inline void tick(const s::World& w, Address actor) {
             act = policy::decide(sense);
         }
         switch (act) {
-        case policy::Act::stay:
+        case policy::Act::stay: {
+            // Cover a lost man of this defence held, quiet since: one man from the open takes it over.
+            if (!react_losses || !s::live_runtime(w)) break;
+            // A place a man of the defence holds or is on his way to is no gap (the entry stays, for
+            // the case that he does not get there).
+            const auto held = [&](s::Vec3 place) {
+                for (unsigned i = 0; i < d::post_count; ++i)
+                    if (!d::posts[i].aloft && d::near_xy(d::posts[i].goal, place, 1.5f * L)) return true;
+                return false;
+            };
+            d::Loss* gap = nullptr;
+            for (auto& loss : d::losses)
+                if (loss.live && loss.cover && loss.centre.x == p->centre.x && loss.centre.y == p->centre.y &&
+                    w.now - loss.when > w.duration(policy::loss_seconds) &&
+                    w.now - loss.when < w.duration(policy::refill_most) && !held(loss.at) &&
+                    (!gap || auto_smoke::distance2(at, loss.at) < auto_smoke::distance2(at, gap->at)))
+                    gap = &loss;
+            const bool looked = p->looked && w.now - p->looked < w.duration(policy::shift_seconds);
+            if (!gap || !policy::may_refill(!p->in_cover && !p->aloft, d::fighting(w, p->centre), looked,
+                                            d::someone_shifting(), s::free_slot(actor) && ours()))
+                break;
+            p->looked = w.now;
+            const s::Vec3 own = std::exchange(p->spot, gap->at);
+            s::Vec3 found{};
+            if (const Address job = d::find_cover(w, actor, p, 1.5f, found)) {
+                if (p->prone && stand_up) stand_up(actor);
+                p->prone = false;
+                if (mode() == 1) set_mode(0), p->lifted = true; // Hold Position would walk him back
+                p->cover_job = job;
+                s::attach(actor, job);
+                p->goal = found;
+                p->cover = p->in_cover = true;
+                p->shifting = true; // one man at a time
+                ++stat_shifts;
+                walking("moving up to the cover a lost man held");
+            } else {
+                p->spot = own;
+                // Gone for good, unless the place is only barred for now (another man lost beside it).
+                if (!d::taken_or_lost(gap->at)) gap->live = false;
+                note("no cover left where a man was lost");
+            }
+            break;
+        }
         case policy::Act::break_sight: break;
         case policy::Act::hit_deck:
             if (!go_prone || !s::live_runtime(w) || !ours()) break;

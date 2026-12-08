@@ -75,6 +75,9 @@ int main() {
             assert(near_value(on_him.y, -50.f) && near_value(on_him.x, 0.f));
         }
         // a man shifts only beside a loss, not twice in a row, one at a time, and only when orderable
+        static_assert(p::may_refill(true, false, false, false, true) && !p::may_refill(false, false, false, false, true) &&
+                      !p::may_refill(true, true, false, false, true) && !p::may_refill(true, false, true, false, true) &&
+                      !p::may_refill(true, false, false, true, true) && !p::may_refill(true, false, false, false, false));
         assert(p::may_shift(true, false, false, true));
         assert(!p::may_shift(false, false, false, true) && !p::may_shift(true, true, false, true));
         assert(!p::may_shift(true, false, true, true) && !p::may_shift(true, false, false, false));
