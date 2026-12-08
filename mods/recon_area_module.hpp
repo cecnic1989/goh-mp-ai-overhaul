@@ -1020,6 +1020,7 @@ inline void tick(const s::World& w, Address actor) {
         if (p->hold_due && live && ours() && s::free_slot(actor)) {
             p->hold_due = false;
             if (d::mode_of(actor) == 0 && !p->player_mode) own_mode(1);
+            note("holds his place");
             if (!p->hidden_place && !p->low && go_prone) p->low = true, go_prone(actor);
         } else if (!p->hold_due && live && !p->player_mode && p->mode_touched && d::mode_of(actor) != p->mode_set) {
             // Another mode than the one given him, and for some seconds (the game itself changes it for a

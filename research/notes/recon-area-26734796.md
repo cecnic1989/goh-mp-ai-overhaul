@@ -276,5 +276,6 @@ advantage of cover and moving"); agreed to the mod routing the scouts in place o
   way. Run `ed2`: 8 of 8 "in his place, hidden" (he took a bush at (980 2750) inland).
 - The fall-back bush becomes his spot only when no other scout's spot is within `apart` 20 m.
 - A movement mode other than the one given counts as the player's only after 3 s (`mode_differs`).
-  NOT yet checked with a real click on the mode button after this change.
+  Checked with a click on the game's Hold Position button (2418,1298, main orders panel) on settled
+  scouts (`md.sh`): the two men in the selection got the note 4 s later and kept their mode at Off.
 - The note for a prone scout getting up for the player's own order now reads "the player's order: up".
