@@ -80,6 +80,9 @@ inline constexpr float spotted_within = 50.f, back_gain = 10.f, back_most = 40.f
 // may still stand there, unseen by him). From his `breaks_most`-th fall-back in one posting the bush he
 // fell back to is his place: no more walking back to where he keeps being seen.
 inline constexpr float away_seconds = 45.f;
+// An enemy that has him as its target (it is shooting at him, or about to) counts as having seen him
+// from this far: fire from beyond `spotted_within` moves him too.
+inline constexpr float engaged_within = 150.f;
 inline constexpr unsigned breaks_most = 2;
 inline unsigned spots(Vec3 centre, float radius, const Place* places, unsigned count, unsigned n, float metre, Spot* out) {
     struct Candidate {
@@ -260,8 +263,11 @@ inline unsigned seen_now(const s::World& w) {
                     if (!flagged[i]) flagged[i] = true, ++seen;
                     // The nearest of the enemies that see him close by is the one he gets away from.
                     const s::Vec3 from = s::pos(a);
+                    const auto brain = read<Byte>(a, 0x30) & 4 ? read<Address>(a, 0xdc8) : 0; // a soldier's
+                    const bool engaging = brain && read<Address>(brain, 0x3b8) == sub;
                     if (const float off = policy::distance(from, s::pos(target));
-                        off <= policy::spotted_within * w.length && (nearest[i] == 0.f || off < nearest[i]))
+                        off <= (engaging ? policy::engaged_within : policy::spotted_within) * w.length &&
+                        (nearest[i] == 0.f || off < nearest[i]))
                         nearest[i] = off, scouts[i].spotted = w.now ? w.now : 1, scouts[i].spotter = from;
                 }
         }
@@ -335,14 +341,25 @@ inline bool waypoint(const Scout* p, s::Vec3 at, s::Vec3 spot, float L, s::Vec3&
     return found;
 }
 // The nearest free hiding place within `radius` of `at`.
-inline bool nearest_hide(const Scout* p, s::Vec3 at, float radius, float L, s::Vec3& out) {
+// Is `place` nearer than `within` to the spot of another scout?
+inline bool crowds(const Scout* p, s::Vec3 place, float within) {
+    for (unsigned i = 0; i < scout_count; ++i)
+        if (&scouts[i] != p && !scouts[i].off &&
+            policy::distance({scouts[i].spot.x, scouts[i].spot.y, place.z}, place) < within)
+            return true;
+    return false;
+}
+// `clear`: not within that distance of another scout's spot (a new spot of his own keeps the spacing).
+inline bool nearest_hide(const Scout* p, s::Vec3 at, float radius, float L, s::Vec3& out, float clear = 0) {
     float best = radius;
     bool found = false;
     claimant = p;
     claim_radius = 3.f * L;
     for (unsigned i = 0; i < hide_count; ++i) {
         const s::Vec3 h{hides[i].at.x, hides[i].at.y, at.z};
-        if (const float away = policy::distance(at, h); away < best && inside(h) && !taken(h)) best = away, out = h, found = true;
+        if (const float away = policy::distance(at, h);
+            away < best && inside(h) && !taken(h) && !(clear > 0 && crowds(p, h, clear)))
+            best = away, out = h, found = true;
     }
     return found;
 }
@@ -911,7 +928,8 @@ inline void tick(const s::World& w, Address actor) {
         // His spot cannot be reached (the edge of the map, water): the nearest hiding place instead, once.
         if (!there && !p->refuge && p->respot < 2) {
             ++p->respot;
-            if (s::Vec3 other{}; d::nearest_hide(p, at, 30.f * L, L, other)) {
+            if (s::Vec3 other{}; d::nearest_hide(p, at, 30.f * L, L, other, policy::apart * L) ||
+                                 d::nearest_hide(p, at, 30.f * L, L, other)) {
                 p->order.abandon();
                 p->spot = other;
                 p->hidden_place = p->spot_hidden = true;

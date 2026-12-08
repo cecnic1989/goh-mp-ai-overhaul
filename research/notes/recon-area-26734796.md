@@ -200,3 +200,12 @@ advantage of cover and moving"); agreed to the mod routing the scouts in place o
 - Also seen: with raiders arriving after the spread (`r6.sh rb3 assault 130 noenemy`) one scout fell
   back, stayed away 57 s and returned; 8 of 8 alive. Pressed in a firefight (enemy within 60 m at the
   press) the men go to ground where they are and only some move off: nothing done about that.
+
+### Two groups on one ground, and fire from further off (2026-12-08)
+- `two.sh tw4 recon`: 15 scouts of two presses, all hidden, each his own spot; one pair of different
+  groups 5 m apart, by the re-pick of a spot that could not be reached (`nearest_hide`). The re-pick
+  now keeps `apart` from other scouts' spots when it can (`crowds`).
+- An enemy that has the scout as its target (brain+0x3b8 is the sighting of him) counts as having seen
+  him out to `engaged_within` (150 m), not only within 50 m. Two runs of `r6.sh assault 130 noenemy`:
+  8 of 8 alive both times, one fall-back each, `seen_by_enemy` peaks 2 (3 before).
+- Owner: keep spacing between squads in mind for the tactical attack move with several squads (later).
