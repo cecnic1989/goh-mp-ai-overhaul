@@ -78,6 +78,9 @@ int main() {
         static_assert(p::may_refill(true, false, false, false, true) && !p::may_refill(false, false, false, false, true) &&
                       !p::may_refill(true, true, false, false, true) && !p::may_refill(true, false, true, false, true) &&
                       !p::may_refill(true, false, false, true, true) && !p::may_refill(true, false, false, false, false));
+        static_assert(p::digs_for_others(p::Role::rifle) && p::digs_for_others(p::Role::smg) &&
+                      !p::digs_for_others(p::Role::mg) && !p::digs_for_others(p::Role::medic) &&
+                      !p::digs_for_others(p::Role::sniper) && !p::digs_for_others(p::Role::at));
         assert(p::may_shift(true, false, false, true));
         assert(!p::may_shift(false, false, false, true) && !p::may_shift(true, true, false, true));
         assert(!p::may_shift(true, false, true, true) && !p::may_shift(true, false, false, false));

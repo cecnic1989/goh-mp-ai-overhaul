@@ -355,6 +355,9 @@ inline float suits(Role role, bool facing, float forward, float side, float out,
 }
 // A man in cover keeps it when the defence begins. Not the medic in cover forward of the middle: his
 // place is where every man is near, never the front (`keeps_cover`; he picks again with the rest).
+// Who leaves his place for half a minute to dig a foxhole for a man the game does not let dig: the
+// men whose weapon the position misses least.
+constexpr bool digs_for_others(Role role) { return role == Role::rifle || role == Role::smg; }
 constexpr bool keeps_cover(Role role, bool facing, float forward) {
     return !(role == Role::medic && facing && forward > 0);
 }
@@ -488,6 +491,12 @@ struct Post {
     Address cover_job{}; // the game's own order while he walks to cover or into a house; compared, never read
     Tick settled{};      // when he got to his place
     bool built{};        // he has had his one try at digging in or putting up the tent
+    bool undug{};        // in the open, and the game would not let him dig (no shovel): a neighbour digs for him
+    Tick hole_ready{};   // when a neighbour finished digging at his place: he takes that cover
+    Tick dug_for{};      // when a neighbour began digging for him (no second one meanwhile)
+    Byte helps{};        // how often one began (two at most)
+    bool digs_for{};     // he is digging at another man's place, `dig_at`
+    s::Vec3 dig_at{};
 };
 inline std::atomic<unsigned> stat_posts{}, stat_moves{}, stat_losses{}, stat_shifts{}, stat_refuges{}, stat_ducks{};
 // Set by the host module: what a man is, by what he carries. Unset: everyone is a rifleman.
@@ -1510,25 +1519,48 @@ inline void tick(const s::World& w, Address actor) {
         if (react_armour) watch();
         // Quiet at his place for a while: time to improve it. One try a man; the game decides whether he
         // can (his breed's list or the tool, and the price).
-        if (!p->built && (dig_foxholes || raise_tent) && s::live_runtime(w) && !p->ducked &&
-            w.now - p->settled > w.duration(build::dig_after) && s::free_slot(actor) && ours()) {
+        // Time to build: settled for a while, free, and not in a fight (nobody of this defence has an
+        // enemy he is engaging, no shells or armour lately, no man lost here).
+        const auto calm = [&] {
             s::Vec3 centre{};
             float nearest = 0;
-            // Not in a fight: nobody of this defence has an enemy he is engaging, and no man was lost here.
-            if (!d::recent(d::impacts, w, p->goal, policy::shell_watch * L, policy::shell_quiet, centre, nearest) &&
-                !d::recent(d::armour, w, p->goal, policy::armour_far * L, policy::armour_quiet, centre, nearest) &&
-                !d::lost_near(p->goal) && !d::fighting(w, p->centre)) {
+            return s::live_runtime(w) && !p->ducked && w.now - p->settled > w.duration(build::dig_after) &&
+                   s::free_slot(actor) && ours() &&
+                   !d::recent(d::impacts, w, p->goal, policy::shell_watch * L, policy::shell_quiet, centre, nearest) &&
+                   !d::recent(d::armour, w, p->goal, policy::armour_far * L, policy::armour_quiet, centre, nearest) &&
+                   !d::lost_near(p->goal) && !d::fighting(w, p->centre);
+        };
+        const auto begin = [&](const char* name, s::Vec3 where, const char* what) {
+            const Address action = build::action(name);
+            if (!action || !build::may(action, actor) || !build::has_tool(action, actor) ||
+                !build::start(action, actor, where, policy::outward(p->threat, where, -2.f * L, where)))
+                return false;
+            note(what);
+            p->state = Post::State::building;
+            p->since = w.now;
+            return true;
+        };
+        // A neighbour has dug at his place: into it.
+        // (Asked for some seconds: the digger may still be standing in it.)
+        if (p->hole_ready && (p->in_cover || w.now - p->hole_ready > w.duration(10.f))) p->hole_ready = 0;
+        if (p->hole_ready && s::live_runtime(w) && s::free_slot(actor) && ours()) {
+            s::Vec3 found{};
+            if ((p->cover_job = d::find_cover(w, actor, p, 2.5f, found))) {
+                if (p->prone && stand_up) stand_up(actor);
+                p->prone = false;
+                if (mode() == 1) set_mode(0), p->lifted = true;
+                s::attach(actor, p->cover_job);
+                p->goal = found;
+                p->in_cover = true;
+                p->undug = false;
+                p->hole_ready = 0;
+                walking("taking the foxhole dug for him");
+                break;
+            }
+        }
+        if (!p->built && (dig_foxholes || raise_tent)) {
+            if (calm()) {
                 p->built = true;
-                const auto begin = [&](const char* name, s::Vec3 where, const char* what) {
-                    const Address action = build::action(name);
-                    if (!action || !build::may(action, actor) || !build::has_tool(action, actor) ||
-                        !build::start(action, actor, where, policy::outward(p->threat, where, -2.f * L, where)))
-                        return false;
-                    note(what);
-                    p->state = Post::State::building;
-                    p->since = w.now;
-                    return true;
-                };
                 // The tent: behind the middle of the position, clear of every man's place.
                 if (raise_tent && !(d::tent_made && d::near_xy(d::tent_for, p->centre, L)) && role_of &&
                     role_of(actor) == policy::Role::medic) {
@@ -1549,11 +1581,43 @@ inline void tick(const s::World& w, Address actor) {
                     if (begun) {
                         d::tent_made = true;
                         d::tent_for = p->centre;
+                        p->undug = dig_foxholes && !p->in_cover; // no foxhole of his own: a neighbour digs it
                         break;
                     }
                     note("no medic tent: no tent kit, or no room behind the middle");
                 }
-                if (dig_foxholes && !p->in_cover && begin("foxhole", p->goal, "digging in")) break;
+                if (dig_foxholes && !p->in_cover) {
+                    if (begin("foxhole", p->goal, "digging in")) break;
+                    p->undug = true; // the game's rule (no shovel, not his to build): see below
+                    note("cannot dig in himself");
+                }
+            }
+        } else if (dig_foxholes && !p->undug && !p->aloft && role_of && policy::digs_for_others(role_of(actor))) {
+            // A man the game would not let dig (the sniper, the medic: no shovel) gets his foxhole from
+            // a neighbour who can: the nearest such man of this defence, one digger for each at a time
+            // (so several are dug at once), two tries for each.
+            Post* needy = nullptr;
+            for (unsigned i = 0; i < d::post_count; ++i) {
+                Post& other = d::posts[i];
+                if (other.undug && !other.in_cover && !other.aloft && other.state == Post::State::holding &&
+                    other.helps < 2 && !other.hole_ready &&
+                    !(other.dug_for && w.now - other.dug_for < w.duration(build::build_most)) &&
+                    other.centre.x == p->centre.x && other.centre.y == p->centre.y &&
+                    (!needy || auto_smoke::distance2(at, other.spot) < auto_smoke::distance2(at, needy->spot)))
+                    needy = &other;
+            }
+            // Only a man the game lets dig (the squad leader has no shovel either).
+            const Address foxhole = needy && calm() ? build::action("foxhole") : 0;
+            if (foxhole && build::may(foxhole, actor) && build::has_tool(foxhole, actor)) {
+                const s::Vec3 where = needy->spot;
+                ++needy->helps;
+                if (begin("foxhole", where, "digging in for a man who cannot")) {
+                    needy->dug_for = w.now;
+                    p->digs_for = true;
+                    p->dig_at = where;
+                    break;
+                }
+                note("could not dig for a man who cannot");
             }
         }
         policy::Senses sense{};
@@ -1669,19 +1733,33 @@ inline void tick(const s::World& w, Address actor) {
         if (w.now - p->since < w.duration(2.f)) break;
         // While he works the game holds him (not ours to order) even where his order slot reads free.
         const bool busy = !s::free_slot(actor) || !ours();
+        // Dug for another man: that man looks for the foxhole (if there is none he stays as he is, and
+        // a neighbour may try once more). True when this man was such a digger.
+        const auto dug = [&] {
+            if (!std::exchange(p->digs_for, false)) return false;
+            for (unsigned i = 0; i < d::post_count; ++i)
+                if (Post& other = d::posts[i]; &other != p && other.undug && !other.in_cover && !other.aloft &&
+                                               d::near_xy(other.spot, p->dig_at, L))
+                    other.hole_ready = w.now, other.dug_for = 0;
+            return true;
+        };
         // On one of the mod's own errands (a medic gone to the wounded), or busy for longer than any
         // building takes: a member like any other again, under the rules for a man away from his place.
         if ((on_errand && on_errand(actor)) || (busy && w.now - p->since > w.duration(build::build_most))) {
             note("building over, busy elsewhere");
+            dug();
             p->state = Post::State::holding;
             p->since = w.now;
             p->idle = 0;
             break;
         }
         if (busy) break;
-        // Done, or it came to nothing: his place again, and the cover that may now be there.
+        // Done, or it came to nothing: his place again, and the cover that may now be there. A man
+        // back from digging for another returns to the cover he had (his own foxhole).
+        const bool helped = dug();
         s::Vec3 found{};
-        if (!p->in_cover && d::near_xy(at, p->spot, 3.f * L) && (p->cover_job = d::find_cover(w, actor, p, 2.5f, found))) {
+        if ((helped ? p->in_cover : !p->in_cover && d::near_xy(at, p->spot, 3.f * L)) &&
+            (p->cover_job = d::find_cover(w, actor, p, 2.5f, found))) {
             if (mode() == 1) set_mode(0), p->lifted = true;
             s::attach(actor, p->cover_job);
             p->goal = found;

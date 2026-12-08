@@ -327,6 +327,35 @@ shells fall.
 - Assault run after that (10 enemy infantry on the sandbags): the four men selected all held their
   places for four minutes; no man of ours was lost.
 
+### A foxhole for every man in the open, 2026-12-08 (owner's play-test)
+- Owner: "in an open field why doesn't everyone build a fox hole including the medic"; he counted
+  three per squad. His log: of six men in the open the sniper, the medic and one submachine gunner
+  (the leader) never dug: `build::may`/`has_tool` say no, silently.
+- Now such a man is marked `undug` ("cannot dig in himself"), and a rifleman or submachine gunner of
+  the same defence who has had his own try, can dig (same two checks) and is calm digs at that man's
+  place ("digging in for a man who cannot"), then goes back; the man takes the hole
+  (`hole_ready`, "taking the foxhole dug for him"). One try per man.
+- In game (`sandbox none bags 900 noenemy`): medic cannot dig at +20 s; three men dig; 20 s after
+  his own, a man digs at the medic's place (46 s), the medic takes it; four foxholes on the
+  screenshot. First attempt failed: the leader (no shovel) offered first and used up the try.
+- After review: a needy man keeps `undug` until he is in the hole (`dug_for` bars a second digger
+  while one works, `helps` allows two tries); `hole_ready` is a time, asked for 10 s; the digger
+  returns to the cover he had (`find_cover` round his spot also when `in_cover`); men aloft do not
+  dig; a medic who puts up the tent is `undug` too.
+- Second run, open ground, three needy men (medic, leader, sniper): three diggers at once 20 s
+  after their own holes, all three needy men in their foxholes 105 s after the first spade; each
+  digger back in his own ("work done, taking the cover at his place"). Owner's question
+  answered: the digging is parallel, one digger per needy man.
+- Not checked: the digger interrupted, a fight starting meanwhile, more needy men than diggers.
+
+### Fortify pressed while the squad walks (owner's question, 2026-12-08)
+- Measured: at the press every man's root order is already 0 (`brain+0xF0`), 2 s into a move
+  order: the game ends the selection's orders when an action button is pressed. So the squad
+  stops and fortifies where it stands; the destination is gone by the time the mod sees the
+  press. A wait-for-arrival was written and removed again (it could never trigger).
+  To fortify at the destination: press after they arrive, or read the move target in `pressed`
+  before the game clears it (not looked into).
+
 ### Not done yet
 - A re-plan of the whole squad after losses (only single gaps in the cover are filled).
 - Return from a refuge when the armour has gone (60 s quiet) has not been seen in a test yet.
