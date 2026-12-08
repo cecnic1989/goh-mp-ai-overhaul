@@ -355,13 +355,14 @@ void with_actor_quant(runtime::Address actor, ActorQuantNextFn next, void* ctx) 
     };
     if (!present()) return;
     if (config::active().modules.defend_position) {
-        // Default 15: shells, armour, losses and foxholes on. [testing] defend_react in the INI chooses others.
+        // Default 47: shells, armour, losses, foxholes and engineer works on (not the tent). [testing] defend_react in the INI chooses others.
         const auto react = config::active().defend_react;
         defend_position::react_shells = react & 1;
         defend_position::react_armour = react & 2;
         defend_position::react_losses = react & 4;
         defend_position::dig_foxholes = react & 8;
         defend_position::raise_tent = react & 16;
+        defend_position::engineer_works = react & 32;
         defend_position::tick(world, actor);
         if (!present()) return;
     }

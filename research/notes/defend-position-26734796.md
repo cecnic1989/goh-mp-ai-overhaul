@@ -348,6 +348,24 @@ shells fall.
   answered: the digging is parallel, one digger per needy man.
 - Not checked: the digger interrupted, a fight starting meanwhile, more needy men than diggers.
 
+### Engineers, 2026-12-08 (owner: "have units place trenches small or big or even sandbags too if engineers are in play")
+- Game data (`interface.pak` `action/fortify.set`): `foxhole` (30 s, cost 1), `foxhole_big`
+  (`trench_engineer`, 90 s, cost 20, item trench), `barricade` / `barricade_sq` (sandbags, 10 s,
+  cost 5), `hedgehog` (20 s, 5), `barbwire` (5 s, 2), `mortar_pit`, `tank_cover`. The perk
+  `engineer` (`set/breed/presets/perks/skills.inc`) grants them; test breed `pioneer_builder`
+  (`defend_threat.py` flag `engineer`: the second rifleman of each squad).
+- Done: a man in the open who may build `foxhole_big` digs that instead of the foxhole
+  (`engineer_works`, `defend_react` bit 32, on by default: default now 47). In game: "digging a
+  trench", 108 s, then "work done, taking the cover at his place"; a revetted trench across the
+  front on the screenshot. It costs the player 20 resources per engineer, unasked.
+- Tried and taken out again: the engineer placing `barricade` 1.2 m in front of a man who cannot
+  dig. First piece (8 m away) stood and the man took it; for men 14 m away the order ended after
+  12 s with the engineer 7 m short of the ordered point (twice at the same place), and the man found
+  no cover. Not understood: the `fortification_draggable` macro may read our second point (given
+  for the yaw) as the end of a drag, or the order walks only so far. Open.
+- Not checked: resources running out (cost is spent inside the game's sequence; the mod cannot
+  read the balance), a trench on a slope, two engineers.
+
 ### Off and on again keeps every man's place, 2026-12-08
 - Before: men in open spots (and men still digging) were planned afresh at the second press and
   walked to new spots, digging again there. Now `detail::left` remembers each man's place when a

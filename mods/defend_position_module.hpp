@@ -550,7 +550,7 @@ inline bool (*fights_armour)(Address actor) = nullptr;
 inline bool react_shells{}, react_armour{}, react_losses{};
 // Men left in the open dig the game's own foxhole; a medic who carries a tent kit puts up the game's own
 // medic rally tent. Both through the game's own order, at the game's own price.
-inline bool dig_foxholes{}, raise_tent{};
+inline bool dig_foxholes{}, raise_tent{}, engineer_works{};
 // How far from his spot a man may take cover, and how far out the enemy is assumed to be, in metres.
 inline constexpr float cover_reach = 15.f, threat_range = 60.f;
 // Set by the host module: puts a man on his belly. Used for a man who found no cover: nobody stays standing.
@@ -1631,6 +1631,8 @@ inline void tick(const s::World& w, Address actor) {
                     note("no medic tent: no tent kit, or no room behind the middle");
                 }
                 if (dig_foxholes && !p->in_cover) {
+                    // An engineer digs the game's bigger trench (`foxhole_big`: 90 s, cost 20).
+                    if (engineer_works && begin("foxhole_big", p->goal, "digging a trench")) break;
                     if (begin("foxhole", p->goal, "digging in")) break;
                     p->undug = true; // the game's rule (no shovel, not his to build): see below
                     note("cannot dig in himself");
@@ -1658,7 +1660,7 @@ inline void tick(const s::World& w, Address actor) {
                 if (begin("foxhole", where, "digging in for a man who cannot")) {
                     needy->dug_for = w.now;
                     p->digs_for = true;
-                    p->dig_at = where;
+                    p->dig_at = needy->spot;
                     break;
                 }
                 note("could not dig for a man who cannot");
