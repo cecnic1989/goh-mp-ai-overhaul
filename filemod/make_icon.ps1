@@ -82,6 +82,15 @@ $shield.CloseFigure()
 # Ground ring seen at an angle (thicker towards the viewer), as on the stock medic-zone icon: an area order.
 $g.FillEllipse([Drawing.Brushes]::White, 20, 90, 216, 124)
 $g.FillEllipse([Drawing.Brushes]::Black, 36, 98, 184, 98)
+if ($Name -eq 'recon_area') {
+    # Recon: an eye above the ground ring (an area watched), in place of the shield.
+    $eye = New-Object Drawing.Drawing2D.GraphicsPath
+    $eye.AddBezier(40, 96, 84, 34, 172, 34, 216, 96); $eye.AddBezier(216, 96, 172, 158, 84, 158, 40, 96); $eye.CloseFigure()
+    $rim = New-Object Drawing.Pen([Drawing.Color]::Black, 24); $rim.LineJoin = 'Round'
+    $g.DrawPath($rim, $eye); $g.FillPath([Drawing.Brushes]::White, $eye)
+    $g.FillEllipse([Drawing.Brushes]::Black, 96, 64, 64, 64)
+    $g.FillEllipse([Drawing.Brushes]::White, 116, 84, 24, 24)
+} else {
 # The shield stands above the ground mark, reduced, with a dark gap where the two meet.
 $g.TranslateTransform(128, 40); $g.ScaleTransform(0.68, 0.68); $g.TranslateTransform(-128, -40)
 $gap = New-Object Drawing.Pen([Drawing.Color]::Black, 22); $gap.LineJoin = 'Round'
@@ -89,6 +98,7 @@ $g.DrawPath($gap, $shield)
 $g.FillPath([Drawing.Brushes]::White, $shield)
 $cut = New-Object Drawing.Pen([Drawing.Color]::Black, 22); $cut.LineJoin = 'Miter'    # chevrons cut out of the shield
 foreach ($y in 108, 156) { $g.DrawLines($cut, [Drawing.Point[]]@((New-Object Drawing.Point(92, ($y + 20))), (New-Object Drawing.Point(128, ($y - 16))), (New-Object Drawing.Point(164, ($y + 20))))) }
+}
 $g.Dispose()
 $small = New-Object Drawing.Bitmap(64, 64)
 $g = [Drawing.Graphics]::FromImage($small); $g.InterpolationMode = 'HighQualityBicubic'; $g.PixelOffsetMode = 'HighQuality'

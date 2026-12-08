@@ -90,6 +90,8 @@ function Assert-Balanced([string]$name, [string]$text) {
 # Anchor: the vanilla line the button is inserted next to.
 $buttons = @(
     @{ Name = 'defend_position'; Slot = '2 2'; Note = 'Fortify position'; Anchor = '; // empty {position 2 2}'; Before = $false }
+    # Column 1, row 1 holds only "leave the vehicle" (condition "vehicle single"): free for infantry.
+    @{ Name = 'recon_area'; Slot = '1 1'; Note = 'Recon area'; Anchor = '{gc_cp_leave_unit'; Before = $true }
 )
 
 # mod.info

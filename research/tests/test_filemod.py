@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "filemod" / "build_filemod.ps1"
 DEFAULT_GAME = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Call to Arms - Gates of Hell")
 GAME = Path(os.environ.get("GOH_GAME_DIR", DEFAULT_GAME))
-BUTTONS = {"defend_position": "2 2"}   # action: slot
+BUTTONS = {"defend_position": "2 2", "recon_area": "1 1"}   # action: slot
 
 
 def vanilla(pak, entry):
@@ -76,7 +76,7 @@ class FileModTests(unittest.TestCase):
                 self.assertNotIn("{" + word, text)
             self.assertEqual(text.count("{"), text.count("}"))
             # The DLL knows the action by its name, which is the file's name.
-            module = (REPO / "mods" / "defend_position_module.hpp").read_text(encoding="utf-8")
+            module = (REPO / "mods" / f"{action}_module.hpp").read_text(encoding="utf-8")
             self.assertIn(f'action_name[] = "{action}"', module)
 
     def test_action_name_is_new(self):
@@ -128,7 +128,7 @@ class FileModTests(unittest.TestCase):
 
     def test_nothing_else_is_shipped(self):
         shipped = sorted(p.relative_to(self.res).as_posix() for p in self.res.rglob("*") if p.is_file())
-        self.assertEqual(len(shipped), 6, shipped)
+        self.assertEqual(len(shipped), 1 + 5 * len(BUTTONS), shipped)
 
 
 if __name__ == "__main__":

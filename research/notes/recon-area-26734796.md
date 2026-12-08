@@ -74,3 +74,94 @@ area."
 ### Test tooling
 - `local-work/defend_threat.py <base> <threat> <where> [start_s] [flags]`; where: bags, field,
   house, hill, village, wood.
+
+## First version, 2026-12-08
+
+### What it is
+- `mods/recon_area_module.hpp` (`goh::recon_area`), toggle button `recon_area` in slot 1,1 of the
+  special panel (vanilla there: only `gc_cp_leave_unit`, condition "vehicle single"). Module switch
+  `[modules] recon_area` (default on; nothing happens until the button is pressed).
+- No area is drawn yet: the area is a circle round the middle of the selected men,
+  `policy::radius_for(n)` = 8 m per man, 25 to 70 m. The parked ring marker is the later way to let
+  the player place and size it. A move order + re-spread on arrival stands in for "recon move".
+- Spots: `policy::spots` picks, one after another, the candidate farthest from the spots chosen so
+  far (first: nearest the centre). Candidates: cover places of kinds 9-12 (bush, fold; weighted 1.6)
+  and 48 open spots on a sunflower spiral; none closer than 8 m to another. Places behind something
+  tall (6, 7) are not scouted from (a man there sees nothing): they are the refuge of a man in the
+  open while an enemy is near (within 12 m of him, enemy farther than 30 m).
+- A scout: `pending` -> `moving` (the game's MoveToCover to a hiding place within 3 m of the spot,
+  else `s::move`) -> `hidden` (crouching in a hiding place, prone in the open, Hold Position, follow
+  flag off). Enemy within 60 m (his own sensor subjects with a known position): prone; up again
+  after 10 calm seconds. The player's command (`on_command`) makes him `travelling`; when every man
+  of the group has been idle 1.5 s the group is planned again where it stands (`regroup`).
+- Fire mode: Return Fire while scouting, the mode he had before when it ends. There is no setter
+  function: the game's own command for the panel button stores the two bits (`0xB9A7FF`:
+  `brain+0x398 = (old & ~0xC00) | mode << 10`, nothing else), and the speed setter `0x91BA00` is the
+  same kind of plain store. `recon_area::set_fire_mode` (host, `tu_infantry.cpp`) does that store,
+  only for the local player's men, only in single-player, only by his press of the button.
+  AGENTS.md: "Do not silently overwrite human-player `brain+0x398` ... UI toggles (raw stores do
+  not emit wire UI sync)": not silent (it is the button's stated effect, logged, restored) and no
+  wire to sync in single-player. Owner to confirm this reading.
+- `detail::seen_now`: how many scouts some enemy sees right now (the enemies' sensor subjects:
+  hostile, visible bit 29, target `+0x18`). Logged as `RECON-SEEN` when it changes: the measure for
+  every tuning step.
+
+### In game
+- Sandbags, no enemy (`r2.sh`): 8 men spread over a 64 m radius, fire=2; after a move order
+  `RECON-ARRIVED` and a new spread; off: released, fire mode back.
+- Winter wood (`marvie_ridge`): 178 cover places, all hiding ones of kind 6/7 (trees), no bush
+  kinds offered there.
+- Sandbags, ten enemy infantry walking in (`r3.sh`, assault at 75 s): all scouts down at once (the
+  three passive riflemen of the scene are 70 m off); `seen_by_enemy` 0 -> peak 4 of 8 while the
+  raiders cross the area -> back to 0-1; no scout lost. Before Hold Position was set reliably, men
+  drifted 50 m after their leader.
+
+### Open
+- The area cannot be drawn (ring marker); no baseline number for the same scene without recon.
+- Scouts crawl to far spots while an enemy is near: slow, and exposed in open ground.
+- Not checked: whether return fire happens and what it does to being seen, bush kinds in a summer
+  map, direct control, Fortify pressed on scouts, saving/loading, men killed, partial selections
+  (the game hands over one man for a merged selection: his group only), vehicles nearby.
+- `pressed`/`button_lit`/`take_presses`/the lone-leader expansion are copies of the Fortify
+  module's: a shared piece would be better.
+
+## Second pass, 2026-12-08 (not yet run in game unless stated)
+- Owner: small recon squads cover a large part of the map, men far apart, the game's hiding places
+  first, no ring: Recon on, then an ordinary right-click says where. Area now 30 m of radius a man
+  (60 to 160 m), spots at least 20 m apart, hiding places weighted 2.5.
+- Seen in game: with that area 8 men spread to the map edge of the bootcamp scene (x = +-1400).
+- `RECON-KINDS` (seen in game): the cover search returns kinds 1-8 only; no bush or terrain kinds on
+  any of the four test maps. The survey now also takes scene entities whose name contains `bush`
+  (untested).
+- After review: only the men the player commanded get new spots (round where they stopped); Return
+  Fire and Hold Position are given once and a later choice of the player's stands; one `settle`
+  for every way of ending up somewhere; a traveller is waited for two minutes at most.
+- Not restored: a scene change or a load during recon leaves Return Fire / Hold Position on the men.
+
+## Tactical move, 2026-12-08 (seen in game, bootcamp scene)
+Owner: no ring for recon, "a right click is enough"; the move itself should be tactical ("taking
+advantage of cover and moving"); agreed to the mod routing the scouts in place of the squad's walk.
+- Hiding places: the cover search offers kinds 1-8 only (`RECON-KINDS` on four maps; no bush or
+  terrain kinds), so `recon_area::survey` (host) lists the scene entities whose name contains `bush`
+  (`point-bush_02` ...; 514 in the bootcamp scene). Read once a scene into `detail::hides`.
+- Destination of the player's move: `group = brain+0x100`, floats at `group+0x144` (x) and `+0x148`
+  (y). Three clicks, three matches with where the squad arrived. Read 0.3 s after `on_command`.
+- Routing (`regroup`, top): the commanded men with one destination get spots round it at once
+  (`assign(..., round)`), state `pending` with `takeover`. The squad's own walk is ended per man with
+  the game's set-order function `0x91DB30(brain, 0)` (it stops and deletes the current order unless
+  flag `0x1000000` of `brain+0x39C` is up) plus follow flag off; `keeps_place` is true in every
+  state but `travelling`, or the squad logic walks the men on (seen: 88 clears instead of 12).
+- Bounds: with an enemy known within 150 m in the last 60 s a man goes to the hide that gains most
+  ground towards his spot, 10 to 40 m off (none: 30 m across the open), sits 2-4 s, goes on. An
+  enemy within 60 m while walking: his order ends, a hide within 15 m if no enemy within 30 m,
+  else prone; on when calm (10 s); after 45 s there he is settled until calm.
+- Map edge: a walk to a point beyond the playable ground ends on the edge in line with the goal;
+  `learn_edge` keeps the bound and later spots, hides and waypoints stay inside.
+- Runs (scratchpad `r5.sh <run> <threat> <start> <flag> <x> <y> <wait> <delay>`, `r2.sh`): no
+  enemy: 8 of 8 in a bush after the spread and again after a right-click; off releases all, modes
+  back. Ten raiders crossing: `seen_by_enemy` peaks 3-4 of 8 during the first spread, 0-1 once
+  settled; three bounds, two sits, two "stops on his way" in one run.
+- Open: nobody has looked at a scout in his bush on screen (the men are off camera; he stops about
+  2.5 m from the bush's origin); bushes only (no folds, crops, tall grass); other maps; whether the
+  set-order call is felt by other modules' own orders; routes do not avoid the enemy's side; the
+  first spread at the press is not bounded when no enemy is known yet; saves.

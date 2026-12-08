@@ -14,6 +14,22 @@ msgctxt "options/keys/actions/defend_position"
 msgid "Fortify position"
 msgstr ""
 
+msgctxt "actionbar/recon_area"
+msgid "Recon area"
+msgstr ""
+
+msgctxt "actionbar/recon_area/usage"
+msgid "The selected squads scout the ground around them unseen: return fire only, spread out wide, each man to a bush or other hiding place; they lie down while an enemy is near. Move them and they hide again where they stop. Press again to end it."
+msgstr ""
+
+msgctxt "options/keys/actions/recon_area"
+msgid "Recon area"
+msgstr ""
+
+msgctxt "options/keys/actions/recon_area#desc"
+msgid "The selected squads scout the ground around them unseen (press again to end it)"
+msgstr ""
+
 msgctxt "options/keys/actions/defend_position#desc"
 msgid "The selected squads fortify the ground they stand on (press again to end it)"
 msgstr ""

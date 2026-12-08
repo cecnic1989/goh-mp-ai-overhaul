@@ -1,0 +1,8 @@
+; [GOH-AI] Recon area: a plain button, like defend_position.set. A press sends the game's own
+; "action selected" command (NotifySelect) with the selected men; the AI Overhaul DLL takes it from
+; there. Nothing is placed; without the DLL the button does nothing.
+{action
+	{NotifySelect}
+	{button "recon_area"}
+	{Key "actions/recon_area"}
+}

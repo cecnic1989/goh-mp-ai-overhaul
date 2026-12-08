@@ -25,6 +25,7 @@
 #include "scavenge_module.hpp"
 #include "engine_fixes_module.hpp"
 #include "defend_position_module.hpp"
+#include "recon_area_module.hpp"
 #include "movement_recovery_module.hpp"
 #include "tactical_objectives_module.hpp"
 
@@ -76,6 +77,7 @@ bool stage_hooks(runtime::Address base, const char* sha, HookCreateFn create, Ho
 void on_hooks_enabled(runtime::Address base) {
     tactical_objectives::reset();
     defend_position::reset();
+    recon_area::reset();
     defend_position::role_of = [](runtime::Address a) {
         using Role = defend_position::policy::Role;
         using runtime::Address;
@@ -161,16 +163,55 @@ void on_hooks_enabled(runtime::Address base) {
     defend_position::next_shell = hit_the_dirt::detail::next_shell;
     // The module's tick does not run on a client or with the toggle off: no post is answered for then.
     tactical_infantry::detail::keeps_place = [](runtime::Address actor) {
-        return defend_position::detail::post_count && config::active().modules.defend_position &&
-               ai_support::host() && defend_position::keeps_place(actor);
+        if (!ai_support::host()) return false;
+        return (defend_position::detail::post_count && config::active().modules.defend_position &&
+                defend_position::keeps_place(actor)) ||
+               (recon_area::detail::scout_count && config::active().modules.recon_area &&
+                recon_area::keeps_place(actor));
     };
-    tactical_infantry::detail::on_command = defend_position::on_command;
+    tactical_infantry::detail::on_command = [](runtime::Address actor) {
+        defend_position::on_command(actor);
+        recon_area::on_command(actor);
+    };
     tactical_infantry::detail::on_button = [](runtime::Address action, runtime::Address selected) {
-        return config::active().modules.defend_position ? defend_position::button_lit(action, selected) : -1;
+        const int defend = config::active().modules.defend_position ? defend_position::button_lit(action, selected) : -1;
+        return defend >= 0 || !config::active().modules.recon_area ? defend : recon_area::button_lit(action, selected);
     };
     tactical_infantry::detail::on_press = [](runtime::Address action, runtime::Address selection) {
         // Module off: the press is the game's, and nothing is kept for later.
-        return config::active().modules.defend_position && defend_position::pressed(action, selection);
+        return (config::active().modules.defend_position && defend_position::pressed(action, selection)) ||
+               (config::active().modules.recon_area && recon_area::pressed(action, selection));
+    };
+    // Recon area: the game's cover places and its own order to one that hides a man.
+    recon_area::survey = [](const ai_support::World& w, runtime::Address, ai_support::Vec3 centre, float radius,
+                            recon_area::policy::Place* out, unsigned max) {
+        // Bushes are not places of the cover search (it offers kinds 1 to 8 only, seen on four maps):
+        // they are scene entities, found by name. Kind 9 (a bush) for the module's rating.
+        unsigned n = 0;
+        ai_support::entities(w, [&](runtime::Address e) {
+            if (n == max || ai_support::native_string(e + 0xF0).find("bush") == std::string_view::npos) return;
+            const auto at = runtime::read<ai_support::Vec3>(e, 0x74);
+            if (std::hypot(at.x - centre.x, at.y - centre.y) <= radius * w.length) out[n++] = {{at.x, at.y, at.z}, 9};
+        });
+        return n;
+    };
+    recon_area::hide_order = [](const ai_support::World& w, runtime::Address actor, ai_support::Vec3 spot, float radius,
+                                bool (*taken)(ai_support::Vec3), ai_support::Vec3& found) {
+        return tactical_infantry::recon_hide_order(
+            w, actor, spot, radius, taken, [](int kind) { return recon_area::policy::hides(kind) != 0; }, found);
+    };
+    recon_area::fortified = [](runtime::Address actor) {
+        const auto* p = defend_position::detail::post_of(actor);
+        return p && !p->commanded && !p->stood_down;
+    };
+    // The game's fire mode (brain+0x398 bits 10-11), stored as the game's own command for the panel
+    // button stores it (0xB9A7FF: a masked store, nothing else). Only ever for the local player's own
+    // men, at his press of the Recon button, in single-player, and given back when the recon ends.
+    recon_area::set_fire_mode = [](runtime::Address actor, unsigned mode) {
+        const auto brain = runtime::read<runtime::Address>(actor, 0xdc8);
+        if (!brain || !ai_support::host() || runtime::is_host_emit(ai_support::base)) return;
+        auto* flags = reinterpret_cast<std::uint32_t*>(brain + 0x398);
+        *flags = (*flags & ~0xC00u) | ((mode & 3u) << 10);
     };
     defend_position::armour_seen = tactical_infantry::defend_armour_seen;
     defend_position::fights_armour = close_grenade::holds_ranged_at;
@@ -286,6 +327,9 @@ void on_hooks_enabled(runtime::Address base) {
     defend_position::stand_up = [](runtime::Address actor) { posture(actor, 0); };
     defend_position::go_prone = [](runtime::Address actor) { posture(actor, 1); };
     defend_position::crouch = [](runtime::Address actor) { posture(actor, 2); };
+    recon_area::stand_up = [](runtime::Address actor) { posture(actor, 0); };
+    recon_area::go_prone = [](runtime::Address actor) { posture(actor, 1); };
+    recon_area::crouch = [](runtime::Address actor) { posture(actor, 2); };
     const runtime::Address master_ptr = runtime::read<runtime::Address>(base, runtime::table().glob.master_client);
     const runtime::Byte local_pl = runtime::read<runtime::Byte>(base, runtime::table().glob.local_player);
     const auto route = auto_smoke::vehicle::vehicle_control_route(base, master_ptr, local_pl);
@@ -364,6 +408,10 @@ void with_actor_quant(runtime::Address actor, ActorQuantNextFn next, void* ctx) 
         defend_position::raise_tent = react & 16;
         defend_position::engineer_works = react & 32;
         defend_position::tick(world, actor);
+        if (!present()) return;
+    }
+    if (config::active().modules.recon_area) {
+        recon_area::tick(world, actor);
         if (!present()) return;
     }
     if (config::active().modules.hit_the_dirt && (runtime::read<runtime::Byte>(actor, 0x30) & 4)) {
@@ -447,6 +495,7 @@ Stats snapshot_stats() noexcept {
 
 void after_hooks_removed() {
     defend_position::reset(); // its orders are watched by ai_support, which is torn down below
+    recon_area::reset();
     scavenge::after_hooks_removed();
     recrew_weapons::after_hooks_removed();
     crush_avoidance::after_hooks_removed();

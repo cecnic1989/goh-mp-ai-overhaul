@@ -2255,6 +2255,25 @@ inline Address defend_cover_order(const World& w, Address actor, sim::Vec3 spot,
                static_cast<double>(edge[3]));
     return native<Address (*)(const detail::Descriptor*)>(0x8E2770)(&best);
 }
+// The nearest free place within `radius` metres of `spot` that hides a man (`hides(kind)`), as a
+// MoveToCover order ready to attach (the caller owns it), or 0.
+inline Address recon_hide_order(const World& w, Address actor, sim::Vec3 spot, float radius, bool (*taken)(sim::Vec3),
+                                bool (*hides)(int kind), sim::Vec3& found) {
+    detail::Descriptor best{};
+    float best_cost = std::numeric_limits<float>::infinity();
+    defend_places(w, actor, spot, radius, [&](const detail::Descriptor& d, XY at, bool) {
+        const float cost = std::hypot(at.x - spot.x, at.y - spot.y);
+        if (cost >= best_cost || !hides(read<int>(d.ptr(), 0)) || (taken && taken({at.x, at.y, spot.z}))) return;
+        best = d, best_cost = cost;
+    });
+    if (!std::isfinite(best_cost)) return 0;
+    const XY at = best.xy();
+    found = {at.x, at.y, spot.z};
+    log::write(log::Level::verbose, "RECON-COVER man=%u kind=%d at=(%.0f %.0f) from_spot=%.0f",
+               read<unsigned>(actor, 0xC0), read<int>(best.ptr(), 0), static_cast<double>(at.x),
+               static_cast<double>(at.y), static_cast<double>(best_cost));
+    return native<Address (*)(const detail::Descriptor*)>(0x8E2770)(&best);
+}
 // For the defend module: the nearest enemy armoured vehicle this man sees within `radius`.
 inline bool defend_armour_seen(const World&, Address actor, float radius, sim::Vec3& where) {
     const auto list = s::span(read<Address>(actor, 0xdd0), 0x280);
