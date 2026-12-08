@@ -804,3 +804,16 @@ Roles other than the medic (machine gun, sniper, anti-tank), facing and stance i
 marker once the order is taken, a second rank when a line is too short for the men, true terrain defilade (reverse slopes, folds in the ground) for men with no cover object nearby,
 sharing cover claims with tactical infantry, an offline fixture for
 `placers`/`assign`, a live scenario with telemetry grading, the unload summary line.
+
+### Wider fan-out in the open (owner, 2026-12-08)
+- Owner: "fan out the positions even more if we do fox holes trenches and sandbags and make sure
+  they're all facing the direction ... where the squad is facing". Men in the open are now 15 m apart
+  (`open_gap`, `abreast`; rows 13 m; `room` 265 m2 a man), 3 m at the closest as before. Facing was
+  already so: every work is begun towards the post's threat point, which with a front is one point
+  60 m along the squad's facing.
+- Seen in game (open ground, 8 men, `t58b.sh`): five men in the open about 17 to 25 m apart, five
+  foxholes (two dug by neighbours), all rims towards the front.
+- Owner's report "drag to cover silhouettes, then Fortify: nothing happens" did not reproduce
+  (`t43b.sh`: 1 man kept his cover, 7 sent). When all men are already in cover they all keep their
+  places by design, and only Hold Position and the lit button show it. A press while they still
+  walk stops them where they are.

@@ -63,7 +63,7 @@ inline Vec3 area_spot(Vec3 centre, float radius, unsigned i, unsigned n, float p
     return {centre.x + r * std::cos(a), centre.y + r * std::sin(a), centre.z};
 }
 // The area to hold: `room` square metres a man, never less than `area_least` metres across the middle.
-inline constexpr float room = 118.f; // men in the open about 10 m apart
+inline constexpr float room = 265.f; // men in the open about 15 m apart
 inline constexpr float area_least = 5.f;
 inline float area_radius(unsigned men, float metre) {
     return std::max(area_least, std::sqrt(static_cast<float>(men) * room / (turn / 2))) * metre;
@@ -107,11 +107,11 @@ struct Planned {
     float worth = -1.f; // of a cover place: the place's own. `plan` rates no spot in the open: the caller does
 };
 inline constexpr float gap = 2.f, lane = 2.f; // metres
-// Men in the open: 10 m from every other man, in cover or not (one shell, one man; each may dig a
-// foxhole there). Rows are staggered, so 9 m between rows keeps the 10 m. Men in cover: 5 m from one
+// Men in the open: 15 m from every other man, in cover or not (one shell, one man; each may dig a
+// foxhole there; owner 2026-12-08: fan out wider). Rows are staggered, so 13 m between rows keeps the 15 m. Men in cover: 5 m from one
 // another, so a wall holds a man every few places, not the whole squad shoulder to shoulder.
-inline constexpr float open_gap = 10.f, cover_gap = 5.f, behind = 9.f, abreast = 10.f;
-inline constexpr float close_rows = .3f; // the closest spacing, as a share of that: 3 m
+inline constexpr float open_gap = 15.f, cover_gap = 5.f, behind = 13.f, abreast = 15.f;
+inline constexpr float close_rows = .2f; // the closest spacing, as a share of that: 3 m
 inline constexpr unsigned fine = 6; // spots of the even spread tried for a man in the open, per man
 // An upstairs window counts from this height above the ground under it (the ground floor's are the
 // cover search's), and when it looks towards the enemy: within 60 degrees (`window_arc`, a cosine).
