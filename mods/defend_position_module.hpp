@@ -113,6 +113,9 @@ inline constexpr float gap = 2.f, lane = 2.f; // metres
 inline constexpr float open_gap = 15.f, cover_gap = 5.f, behind = 13.f, abreast = 15.f;
 // EXPERIMENT: the shape of the men in the open. 0 the spread (the default), 1 a zigzag line, 2 a straight line.
 inline constexpr int open_shape = 0;
+// EXPERIMENT: the spread squashed front to back, same ground a man (1 = round; .4 = 0.63 as deep, 1.58 as
+// wide): the rear men are in rifle range sooner (owner: "not all rifles will be in range").
+inline constexpr float depth_share = 1.f;
 inline constexpr float shape_gap = 8.f, shape_zig = 4.f; // metres along the line, and back for every second man
 inline constexpr float close_rows = .2f; // the closest spacing, as a share of that: 3 m
 inline constexpr unsigned fine = 6; // spots of the even spread tried for a man in the open, per man
@@ -218,6 +221,13 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
         out[made++] = {{best->at.x, best->at.y, centre.z}, true, best->worth};
     }
     const auto worth = [&](Vec3 at) { return static_cast<float>(sees(at)); };
+    const auto area_spot = [&](Vec3 c, float r, unsigned i, unsigned m) {
+        const Vec3 at = policy::area_spot(c, r, i, m);
+        if (depth_share == 1.f || (facing.x == 0.f && facing.y == 0.f)) return at;
+        const float k = std::sqrt(depth_share);
+        const float f = (at.x - c.x) * facing.x + (at.y - c.y) * facing.y, sd = (at.y - c.y) * facing.x - (at.x - c.x) * facing.y;
+        return Vec3{c.x + facing.x * f * k - facing.y * sd / k, c.y + facing.y * f * k + facing.x * sd / k, at.z};
+    };
     // EXPERIMENT (owner 2026-12-08: staggered stays the default; other shapes are tried against it): the
     // men without cover on one line across the front through the middle, straight or zigzag.
     if (open_shape != 0 && (facing.x != 0.f || facing.y != 0.f)) {
@@ -271,17 +281,18 @@ inline void plan(Vec3 centre, float radius, Vec3 facing, const Place* places, un
         };
         std::array<Spot, 64 + fine * 32> spots;
         unsigned total = 0;
-        const unsigned per_row = std::max(1u, static_cast<unsigned>(2 * radius / (abreast * tight * metre)));
+        const float squash = std::sqrt(depth_share); // the rows' ground: as much shallower as it is wider
+        const unsigned per_row = std::max(1u, static_cast<unsigned>(2 * radius / squash / (abreast * tight * metre)));
         for (unsigned row = 0; rows && total < 64; ++row) {
             const float back = line - (open_gap + behind * static_cast<float>(row)) * tight * metre;
-            if (back < -radius) break;
+            if (back < -radius * squash) break;
             for (unsigned k = 0; k < per_row && total < 64; ++k) {
                 const float side =
                     (static_cast<float>(k) - static_cast<float>(per_row - 1) / 2 + (row % 2 ? .5f : 0.f)) * abreast *
                     tight * metre;
                 const Vec3 at{centre.x + facing.x * back + across.x * side,
                               centre.y + facing.y * back + across.y * side, centre.z};
-                if (std::hypot(back, side) <= radius && !masks(at)) spots[total++] = {at, -1.f};
+                if (std::hypot(back / squash, side * squash) <= radius && !masks(at)) spots[total++] = {at, -1.f};
             }
         }
         const unsigned row_spots = total;
@@ -724,6 +735,25 @@ inline void sweep(const s::World& w) {
             s::actors(w, [&](Address a) {
                 if ((read<Byte>(a, 0x30) & 4) && s::owner(a) != s::owner(mine) && !s::dead_human(a)) ++hostile;
             });
+        // And how many of the men have an enemy soldier within rifle range (120 m), with the nearest
+        // enemy's distance from the nearest man: how much of the defence is in the fight.
+        if (hostile && mine) {
+            unsigned in_range = 0;
+            float front = 1e9f;
+            for (unsigned i = 0; i < post_count; ++i) {
+                const auto man = s::resolve(w, posts[i].man);
+                if (!man) continue;
+                float nearest = 1e9f;
+                s::actors(w, [&](Address a) {
+                    if ((read<Byte>(a, 0x30) & 4) && s::owner(a) != s::owner(mine) && !s::dead_human(a))
+                        nearest = std::min(nearest, std::hypot(s::pos(a).x - s::pos(man).x, s::pos(a).y - s::pos(man).y));
+                });
+                front = std::min(front, nearest);
+                if (nearest <= 120.f * w.length) ++in_range;
+            }
+            log::write(log::Level::verbose, "DEFEND-RANGE nearest=%.0f m in_range=%u of %u", static_cast<double>(front / w.length),
+                       in_range, post_count);
+        }
         if (hostile != tally_hostile || post_count != tally_posts)
             log::write(log::Level::verbose, "DEFEND-TALLY men=%u enemy_soldiers=%u", post_count, hostile);
         tally_hostile = hostile, tally_posts = post_count;

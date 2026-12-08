@@ -858,3 +858,17 @@ sharing cover claims with tactical infantry, an offline fixture for
 - 150 mm shelling (18 rounds), field, 12 men (4 in cover, 8 open), dug in, men lost per fall of shot
   7 / 8 / 9: spread 3, 1, 4 (8 of 36); zigzag 5, 2, 2 (9); straight 4, 3, 4 (11). Three runs each: the
   order is as expected but the differences are within the scatter.
+- Spacing under the same shelling (`room` 120 / 265 / 470, i.e. about 10 / 15 / 20 m): 7 / 8 / 7 men
+  lost of 36. No gain from spreading wider.
+- Owner: "there might be a trade off between spreading too much for artillery and fending off a wave of
+  attackers", "since not all rifles will be in range". Weapon ranges (`set/stuff/*/.presets`,
+  `*.pattern`): rifle 120 m, mgun 120, hmgun 140, pistol 70. Log line `DEFEND-RANGE nearest=<m>
+  in_range=<n> of <men>` (men with an enemy soldier within 120 m; every 5 s while enemies live).
+  Script `xd.sh <run> <depth_share> <room>` (raiders from 150 m: `DT_FROM=3000`; 4000 kills the game).
+- Field, 12 men (4 on the cover line, 8 in rows behind): the position is about 70 m wide and 41 m deep.
+  In range as the enemy closes: 3 at 119 m, 5 at 108, 8 at 97, 10 at 85, all 12 at 74 m.
+- `policy::depth_share` (EXPERIMENT, default 1): the spread and the rows squashed front to back at the
+  same ground a man. .4: 32 m deep, 10 in range at 92 m, 12 at 74 m. .4 with `room` 120: 12 at 82 m;
+  shelling 1, 4, 4 lost (9 of 36). The gain is some 8 m of enemy approach, within the scatter of the
+  shelling. The depth comes from the rows: men 15 m apart in staggered rows need 13 m a row.
+- Not measured: a wave that can break the position (the scripted raiders cannot).
