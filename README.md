@@ -57,6 +57,7 @@ Everything below works in both **Hold Position** (the GoH default) and **Move at
   - **Right-click** where you want them to look: the spots are chosen round that point at once and every man goes to his own, not in a bunch. The men you did not send keep their places.
   - With no enemy known within 150 m they walk straight there. Otherwise they go in bounds from bush to bush, sit a few seconds in each, and go on; a man caught walking by an enemy within 60 m stops, takes a bush within 15 m if there is one, and waits until it has been calm for 10 seconds.
   - At his place a scout crouches in his bush on Hold Position; with an enemy near he lies down. Change his fire mode or movement mode yourself and your choice stands.
+  - A scout that an enemy within 50 m sees breaks contact: he runs to a bush at least 10 m farther from that enemy (within 40 m) and returns to his spot when it has been calm. Not on **Open Fire**: a man you let fight stays and fights.
   - Press the button again to end it: the men get the fire mode and movement mode they had. A man under direct control or put in a Fortify position leaves the recon.
   - Limits: hiding places are bushes only for now; the area size is the mod's choice; a game loaded from a save made during recon keeps Return Fire and Hold Position on the men but no longer tracks them.
 - **[Fortify position](research/notes/defend-position-26734796.md)** *(player command, single-player, needs the optional button file mod built by `filemod/build_filemod.ps1`)*

@@ -165,3 +165,15 @@ advantage of cover and moving"); agreed to the mod routing the scouts in place o
   2.5 m from the bush's origin); bushes only (no folds, crops, tall grass); other maps; whether the
   set-order call is felt by other modules' own orders; routes do not avoid the enemy's side; the
   first spread at the press is not bounded when no enemy is known yet; saves.
+
+## Breaking contact, 2026-12-08
+- Owner asked what happens when a scout meets an enemy and they engage. Before: Return Fire and
+  Hold Position, nothing else. Now: the sweep of the enemies' sightings (`seen_now`, once a second)
+  marks a scout an enemy within 50 m sees (`spotted`, `spotter`); in `hidden` he then moves once per
+  alarm to the nearest free hide at least 10 m farther from that enemy, within 40 m (`away_hide`),
+  upright, as a refuge (back to his spot when calm). Skipped on Open Fire.
+- Seen in game (`r6.sh`, ten raiders through the area): one fall-back of 34 m; `seen_by_enemy`
+  0-1 for most of four minutes, peaks 2-3.
+- Open: a scout seen while walking or with no hide behind him only lies down; no warning to the
+  others; no smoke; being fired on from beyond 50 m is not a trigger; whether return fire happens
+  was not looked at.
