@@ -177,3 +177,17 @@ advantage of cover and moving"); agreed to the mod routing the scouts in place o
 - Open: a scout seen while walking or with no hide behind him only lies down; no warning to the
   others; no smoke; being fired on from beyond 50 m is not a trigger; whether return fire happens
   was not looked at.
+
+### Review of break-contact (second reader, 2026-12-08) and what changed
+- Found: a scout seen by an enemy he had not seen himself (`spotted` without `alarmed`) walked straight
+  back to his spot on arrival, and `broke` then stayed set (no more fall-backs). A scout whose alarm
+  ended after 10 s walked back to the enemy that had seen him, and again.
+- Now: a fresh `spotted` is an alarm; after a fall-back the calm needed is `away_seconds` (45 s); the
+  second fall-back of one posting (`breaks_most`) makes the bush he fell back to his spot. The spotter
+  is the nearest enemy that sees him within 50 m (was: the last one iterated); dead men do not count.
+- Movement mode: `player_mode` is set when the mode at his place differs from the one the module gave;
+  from then on the module neither lifts nor gives Hold Position for him. A failed move order gives
+  Hold again.
+- Not changed: he gets up and runs also with the spotter very close; a scout behind shielding cover
+  leaves it for a bush; the fall-back bush is judged against one enemy only; `taken()` knows other
+  scouts' goals, not the spots they still walk to.
