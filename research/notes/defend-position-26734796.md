@@ -916,3 +916,12 @@ sharing cover claims with tactical infantry, an offline fixture for
 - Test rig: threat `kill` of `defend_threat.py` (`DT_AT="x,y[,150]"`, `DT_SHELLS=n`). The scripted
   `die` and `die_from_knife` effects and `{human {health 0}}` only knock a man down (the medic had him
   up again in 5 s); a real shell is what kills.
+
+## The front at the press (2026-12-10)
+
+Owner's play test: foxholes pointed wherever the men had last walked. The front is now chosen in this
+order (`policy::front`): towards the enemy the side has seen within 30 s and 150 m of the centre (sum of
+unit directions; enemies on every side give none); the squad leader's facing; the men's average facing;
+all-round. Log `DEFEND-FRONT <which> (x y) sightings=n`. Seen in game: no enemy -> the leader's facing
+(fe1); assault coming in behind a squad that had walked away -> towards the enemy (fe3, `scenarios/fe2.sh`).
+Not seen: enemies on two sides.

@@ -566,27 +566,32 @@ inline Danger danger(const World& w, Address actor, Vec3 point, float metres) {
 }
 // Return-to-post safety: allow returning to a frontline Hold Position during nearby
 // firefights, but abort if a visible/recently seen enemy is actually on top of the post.
-inline bool hostile_near(const World& w, Address observer, Vec3 point, float radius) {
-    if (!(read<unsigned>(observer, 0xDB4) & 0x100)) return false;
+// Every enemy this observer sees now, or saw within `seconds`: `each(where he was seen)`; it returns
+// true to stop. Nothing for an observer who is down or has no senses of his own.
+template <class F> inline void hostiles_seen(const World& w, Address observer, float seconds, F&& each) {
+    if (!(read<unsigned>(observer, 0xDB4) & 0x100)) return;
     if (read<Byte>(observer, 0x30) & 4) {
         auto agg = read<Address>(observer, 0x578);
         auto vit = agg ? read<Address>(agg, 0x18) : 0;
-        if (!vit || (read<unsigned>(vit, 0x174) & 3)) return false;
+        if (!vit || (read<unsigned>(vit, 0x174) & 3)) return;
     }
     const auto sen = read<Address>(observer, 0xDD0);
-    if (!sen || read<Address>(sen, 0x260) != observer) return false;
+    if (!sen || read<Address>(sen, 0x260) != observer) return;
     const Span subjects = span(sen, 0x280);
-    if (!subjects.valid(8, 4096)) return false;
+    if (!subjects.valid(8, 4096)) return;
     for (auto p = subjects.first; p != subjects.end; p += 8) {
         const auto sub = read<Address>(p);
         if (!sub || read<Byte>(sub, 0x6C)) continue;
         auto rel = read<unsigned>(sub, 0x14), f = read<unsigned>(sub, 0x10);
         if ((rel & 0x1e) != 2 || !(f & (1u << 28))) continue;
-        const Vec3 seen = read<Vec3>(sub, 0x28);
-        if (((f & (1u << 29)) || smoke::recent(w, read<unsigned>(sub, 0x64), 5)) && within(seen, point, radius))
-            return true;
+        if (((f & (1u << 29)) || smoke::recent(w, read<unsigned>(sub, 0x64), seconds)) && each(read<Vec3>(sub, 0x28)))
+            return;
     }
-    return false;
+}
+inline bool hostile_near(const World& w, Address observer, Vec3 point, float radius) {
+    bool found = false;
+    hostiles_seen(w, observer, 5, [&](Vec3 seen) { return found = within(seen, point, radius); });
+    return found;
 }
 inline bool post_overrun(const World& w, Address actor, Vec3 point, float metres) {
     const float r = metres * w.length;

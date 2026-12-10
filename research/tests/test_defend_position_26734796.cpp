@@ -309,10 +309,14 @@ int main() {
             assert(m.y > m.x && m.x > 0.f && near_value(std::hypot(m.x, m.y), 1.f));
             const auto none = p::common_facing(around, 4);
             assert(none.x == 0.f && none.y == 0.f && p::common_facing(same, 0).y == 0.f);
-            // Men facing every way take their leader's facing; men who agree keep their own; no leader, all-round.
+            // The front: towards a known enemy first; else the leader's facing; else the men's; else all-round.
+            // Enemies on every side give no direction, and the leader's facing stands.
             const p::Vec3 lead{-1, 0, 0};
-            assert(p::front(around, 4, &lead).x == -1.f && p::front(around, 4, nullptr).x == 0.f &&
-                   p::front(around, 4, nullptr).y == 0.f && near_value(p::front(same, 3, &lead).y, 1.f));
+            assert(p::front(same, 3, &lead).x == -1.f && near_value(p::front(same, 3, nullptr).y, 1.f) &&
+                   p::front(around, 4, nullptr).x == 0.f && p::front(around, 4, nullptr).y == 0.f);
+            const p::Vec3 foes[]{east, east, north};
+            assert(p::front(same, 3, &lead, foes, 3).x > .8f && p::front(same, 3, &lead, around, 4).x == -1.f &&
+                   p::front(same, 3, &lead, foes, 0).x == -1.f);
             const p::Vec3 split[]{north, south, north}; // two against one: a third of the full length, under `agree`
             assert(p::common_facing(split, 3).y == 0.f);
         }

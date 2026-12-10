@@ -77,13 +77,16 @@ inline Vec3 common_facing(const Vec3* headings, unsigned n) {
     const float len = std::hypot(x, y);
     return n && len >= agree * static_cast<float>(n) ? Vec3{x / len, y / len, 0} : Vec3{};
 }
-// The squad's front. Men who face much the same way: that way. Men facing every way (just out of a
-// fight, or just arrived): the way their leader faces, so the squad still has one front and its works
-// lie parallel. All-round, {}, only when there is no leader's heading to go by.
-inline Vec3 front(const Vec3* headings, unsigned n, const Vec3* leader) {
-    const Vec3 common = common_facing(headings, n);
-    if (common.x != 0.f || common.y != 0.f || !leader) return common;
-    return *leader;
+// The squad's front, in this order: towards the enemy its side knows of nearby (`enemy`: the unit
+// directions to them, summed by `common_facing`, so enemies on every side give none); the way its
+// leader faces (the player's to set, and one man's heading does not follow the last walk as the
+// average does); the way the men face. All-round, {}, only when none of these gives a direction.
+inline constexpr float front_enemy_metres = 150.f;  // how near a known enemy sets the front
+inline constexpr float front_enemy_seconds = 30.f;  // seen now or this recently
+inline Vec3 front(const Vec3* headings, unsigned n, const Vec3* leader, const Vec3* enemy = nullptr,
+                  unsigned enemies = 0) {
+    if (const Vec3 to = common_facing(enemy, enemies); to.x != 0.f || to.y != 0.f) return to;
+    return leader ? *leader : common_facing(headings, n);
 }
 // All-round, every place is judged against an enemy straight out from the centre through it.
 inline Vec3 outward(Vec3 centre, Vec3 at, float distance, Vec3 otherwise) {
@@ -915,10 +918,24 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
             for (unsigned i = 0; i < n; ++i)
                 if (men[i] == read<Address>(group, 0xa8) && (headings[i].x != 0.f || headings[i].y != 0.f))
                     leading = &headings[i];
-    const s::Vec3 facing = policy::front(headings.data(), n, leading);
-    if (leading && facing.x == leading->x && facing.y == leading->y)
-        log::write(log::Level::verbose, "DEFEND-FRONT the leader's facing (%.2f %.2f)", static_cast<double>(facing.x),
-                   static_cast<double>(facing.y));
+    // The enemy the men's side knows of nearby: the directions to each sighting, from the centre.
+    std::array<s::Vec3, 64> hostile{};
+    unsigned hostiles = 0;
+    if (s::live_runtime(w) && n)
+        s::actors(w, [&](Address a) {
+            if (!(read<Byte>(a, 0x30) & 4) || !goh::auto_smoke::allies(w.base, s::owner(men[0]), s::owner(a))) return;
+            s::hostiles_seen(w, a, policy::front_enemy_seconds, [&](s::Vec3 seen) {
+                const float dx = seen.x - origin.x, dy = seen.y - origin.y, len = std::hypot(dx, dy);
+                if (hostiles < hostile.size() && len > w.length && len < policy::front_enemy_metres * w.length)
+                    hostile[hostiles++] = {dx / len, dy / len, 0};
+                return hostiles >= hostile.size();
+            });
+        });
+    const s::Vec3 facing = policy::front(headings.data(), n, leading, hostile.data(), hostiles);
+    const s::Vec3 to_enemy = policy::common_facing(hostile.data(), hostiles);
+    log::write(log::Level::verbose, "DEFEND-FRONT %s (%.2f %.2f) sightings=%u",
+               to_enemy.x != 0.f || to_enemy.y != 0.f ? "towards the enemy" : leading ? "the leader's facing" : "the men's facing",
+               static_cast<double>(facing.x), static_cast<double>(facing.y), hostiles);
     const bool has_facing = facing.x != 0.f || facing.y != 0.f;
     const auto towards = [&](s::Vec3 a, s::Vec3 b, s::Vec3 otherwise) {
         const float dx = b.x - a.x, dy = b.y - a.y, len = std::hypot(dx, dy);
