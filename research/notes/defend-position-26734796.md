@@ -874,3 +874,14 @@ sharing cover claims with tactical infantry, an offline fixture for
 - Not measured: a wave that can break the position (the scripted raiders cannot).
 - Log line `FIGHT soldiers by owner: <owner>=<alive> ...` (every 5 s when it changes, with or without a
   defence; owner 0 the player, 2 the scripted enemy): the measure for the attack drills to come.
+
+## Friendly men on the ground (2026-12-09)
+
+- The plan's list of taken places (`others`) now also holds where every other living soldier of the
+  player's side or an ally's (`auto_smoke::allies`) stands within the area plus `vantage_most`, fortified
+  or not. Read once, at the press: a man who walks in later is not seen, and a man walking through at
+  that moment blocks his spot.
+- Log: `DEFEND-OTHERS posts=<n> friends=<n>` and one `DEFEND-FRIEND at=(x y)` a man.
+- Seen in game (`local-work/scenarios/fa.sh`: both squads moved onto the hill, 7 fortified among 9
+  others): the nearest planned place to a standing friend was 10.9 m away. One run, no enemy, no allied
+  side in the scene (same code path as own men, but not seen).

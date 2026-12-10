@@ -946,7 +946,7 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
     unsigned found = 0, covered = 0, blind = 0;
     float reach = radius;
     // The places of the men of other defences (not these men's own posts, which are planned anew).
-    static std::array<s::Vec3, 64> others; // game thread only
+    static std::array<s::Vec3, 128> others; // game thread only
     unsigned other_count = 0;
     for (unsigned k = 0; k < post_count; ++k) {
         const Post& other = posts[k];
@@ -956,8 +956,25 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
         bool own = other.commanded || other.stood_down || other.aloft ||
                    !near_xy(at, origin, radius + policy::vantage_most * metre);
         for (unsigned i = 0; i < n && !own; ++i) own = other.man.matches(men[i]);
-        if (!own) others[other_count++] = at;
+        if (!own && other_count < others.size()) others[other_count++] = at;
     }
+    // And every other soldier of the player's side or an ally's who is on this ground, fortified or
+    // not: where he is counts as taken, so nobody is sent on top of him or into the cover he lies at.
+    const unsigned posted = other_count;
+    if (s::live_runtime(w) && n)
+        s::actors(w, [&](Address a) {
+            if (other_count >= others.size() || !(read<Byte>(a, 0x30) & 4) || s::dead_human(a) ||
+                !goh::auto_smoke::allies(w.base, s::owner(men[0]), s::owner(a)))
+                return;
+            const s::Vec3 at = s::pos(a);
+            if (!near_xy(at, origin, radius + policy::vantage_most * metre)) return;
+            for (unsigned i = 0; i < n; ++i)
+                if (a == men[i]) return;
+            others[other_count++] = at;
+            log::write(log::Level::verbose, "DEFEND-FRIEND at=(%.0f %.0f)", static_cast<double>(at.x),
+                       static_cast<double>(at.y));
+        });
+    log::write(log::Level::verbose, "DEFEND-OTHERS posts=%u friends=%u", posted, other_count - posted);
     for (const float wider : {1.f, 1.5f, 2.f}) {
         const float out = std::min(radius * wider, std::max(radius, policy::reach_most * metre));
         const float area = wider > 1.f && blind ? std::min(radius * wider, std::max(radius, policy::vantage_most * metre))
