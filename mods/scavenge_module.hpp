@@ -227,6 +227,20 @@ inline void preempt(Address actor) {
         j->move.abandon();
     }
 }
+// A man who is down and can still be revived is near this point: the weapon lying there is his, and
+// he takes it up again when the medic has him on his feet. Nobody takes it from him.
+inline constexpr float patient_keeps_metres = 4.f;
+inline bool patient_near(const World& w, Address actor, Vec3 point) {
+    bool found = false;
+    s::actors(w, [&](Address a) {
+        if (found || a == actor || !(read<s::Byte>(a, 0x30) & 4) || !s::within(s::pos(a), point, patient_keeps_metres * w.length))
+            return;
+        const auto vit = read<Address>(read<Address>(a, 0x578), 0x18);
+        const unsigned state = vit ? read<unsigned>(vit, 0x174) : 0;
+        found = (state & 6) && !(state & 1) && s::smoke::allies(s::base, s::owner(actor), s::owner(a));
+    });
+    return found;
+}
 inline Candidate choose(const World& w, Address actor, const Demand& d) {
     Candidate best{};
     if (!d.rearm && !d.upgrade && !d.bandage && !d.ammo) return best;
@@ -254,7 +268,8 @@ inline Candidate choose(const World& w, Address actor, const Demand& d) {
             if (!t.weapon || read<int>(item, 0x48) <= 0) return;
             const bool loaded = supply::loaded_chamber(item);
             if (d.rearm && t.light && (loaded || s::loose_ammo(actor, def).total > 0)) consider(Need::rearm, item);
-            if (d.upgrade && t.heavy && loaded) consider(Need::heavy_weapon, item);
+            if (d.upgrade && t.heavy && loaded && !patient_near(w, actor, s::pos(source)))
+                consider(Need::heavy_weapon, item);
         } else if ((d.bandage || d.ammo) && corpse(source) && s::inventory_free(source)) {
             if (d.bandage) consider(Need::corpse_bandage, stock(source, Need::corpse_bandage, 0).item);
             if (d.ammo) consider(Need::corpse_ammo, stock(source, Need::corpse_ammo, d.gun).item);

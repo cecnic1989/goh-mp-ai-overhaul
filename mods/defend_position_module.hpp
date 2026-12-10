@@ -427,6 +427,8 @@ inline bool may_shift(bool beside_loss, bool looked_recently, bool another_movin
 // ago, while no man of the defence is engaging an enemy, and under the same care as a shift (one man
 // at a time, no second look for shift_seconds).
 inline constexpr float refill_most = 600.f;
+// No man is sent to a lost man's place while an enemy is known within this of it (metres).
+inline constexpr float gap_clear = 30.f;
 constexpr bool may_refill(bool in_open, bool fighting, bool looked_recently, bool another_moving, bool orderable) {
     return in_open && !fighting && !looked_recently && !another_moving && orderable;
 }
@@ -1885,6 +1887,11 @@ inline void tick(const s::World& w, Address actor) {
                                             s::free_slot(actor) && ours()))
                 break;
             p->looked = w.now;
+            // Not into a place the enemy is at or close to: the gap stays, and is looked at again later.
+            if (s::post_overrun(w, actor, gap->at, policy::gap_clear)) {
+                note("the lost man's place is not clear of the enemy");
+                break;
+            }
             if (gap->key) {
                 // His place from now on, taken up as any place of the plan is: the cover there if it
                 // was one, the spot itself otherwise. The weapon is the original mod's to hand him.

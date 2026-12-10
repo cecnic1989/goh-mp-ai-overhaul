@@ -905,6 +905,11 @@ sharing cover claims with tactical infantry, an offline fixture for
 - Seen in game (`local-work/scenarios/fk.sh`, two scripted 150 mm shells on the gunner at the sandbags,
   no enemy; twice): gunner lost, 69 s later a rifleman from the open sets off, 14-15 s after that he
   carries the machine gun, and he holds the gunner's place to the end of the run.
+- Owner, same day: do not send the man into harm's way (a place that is overrun), and leave the weapon
+  of a man the medic can still revive. So: no man is sent to a lost man's place while an enemy is known
+  within `gap_clear` (30 m) of it (`s::post_overrun`; the gap stays and is looked at again), and the
+  scavenge module passes over a heavy weapon within 4 m of a downed, revivable ally (`patient_near`).
+  Both pass the offline suites and one regression run; neither was seen to trigger in game.
 - Not seen: the anti-tank weapon (same code path), the ammunition (the original takes loose rounds from
   a body only when the man is low), a take-over with an enemy in view, a gunner who falls in the open.
   Not built: the sniper's rifle (the original mod does not count it as a weapon to take up).
