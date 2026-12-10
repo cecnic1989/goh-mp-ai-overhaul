@@ -61,13 +61,20 @@ inline Tags tags(Address def) {
     t.firearm = t.weapon && (t.light || t.heavy || t.sidearm || t.specialist);
     return t;
 }
+// A medic and a mechanic keep their hands free for their work. Every soldier's breed carries the
+// mechanic ability on this build: an ordinary soldier repairs at rate 0.5 (measured: rifleman, squad
+// leader, submachine gunner, medic), a pioneer at 1.0. Asking only whether the ability is there made
+// every man a specialist, and no rifleman ever took a heavy weapon.
+inline constexpr float ordinary_repair_rate = .5f;
 inline bool specialist(Address actor) {
     const auto breed = read<Address>(actor, 0x1390);
     const auto abilities = breed ? s::span(breed + 0x528, 0x20) : s::Span{};
     if (!breed || !abilities.valid(8, 1024)) return true;
     for (auto p = abilities.first; p != abilities.end; p += 8) {
-        const auto vt = read<Address>(read<Address>(p));
-        if (vt == s::base + runtime::table().vt.info_medic || vt == s::base + runtime::table().vt.info_mechanic)
+        const auto info = read<Address>(p);
+        const auto vt = read<Address>(info);
+        if (vt == s::base + runtime::table().vt.info_medic ||
+            (vt == s::base + runtime::table().vt.info_mechanic && read<float>(info, 0x1c) > ordinary_repair_rate))
             return true;
     }
     return false;
