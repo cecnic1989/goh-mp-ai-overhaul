@@ -11,12 +11,13 @@ each human. The player's own soldiers, single-player (`s::user_human`, the local
 - A mechanic = a man whose mechanic ability has a rate above 0.5. Every breed carries the ability:
   ordinary men at 0.5, `pioneer_builder` at 1.0 (measured). Tank crewmen were not measured.
 - He goes when he is idle on foot, carries a repair kit, is no member of a crew the tank auto-repair
-  module has on its books, and sees no enemy within 25 m (`policy::goes`, offline-tested).
+  module has on its books, and sees no enemy within 25 m (`policy::man_ready`, `vehicle_ready`,
+  offline-tested).
 - The vehicle: his own player's, within 40 m, allowed by the repair module's own `safety()`, with a
   damaged part nobody has claimed (`Damage::free`), no order of its own, not under fire and with no
   hostile line of sight (`tank_under_fire`, `tank_hostile_los`). The nearest such.
-- The order is the game's SmartRepair (`0x915070(vehicle, rate)`), installed as the repair module
-  installs it for a crew. Nothing else: the game picks the part, uses the kit and ends the order.
+- The order is the game's SmartRepair (`tank_auto_repair::detail::repair_order`), installed as the
+  repair module installs it for a crew. Nothing else: the game picks the part, uses the kit and ends the order.
 - Looked at every 2 s a man; after an assignment not again for 20 s.
 - Log: `FIELD-MECHANIC ASSIGN`, and `FIELD-MECHANIC VEHICLE ... damaged parts a -> b`.
 
@@ -29,8 +30,9 @@ the track is whole again 53 s later. The crew stayed in the tank.
 
 ## Not built, not seen
 
-- No button and no switch of its own: it is on whenever the mod's repair modules are (`safety()` asks
-  their switches). The owner asked for a button; asked back whether one is wanted on top.
+- No button. Its switch is `field_mechanic` under `[modules]` (on by default); the repair modules'
+  own switches still decide which vehicles may be worked on (`safety()`). The owner asked for a button;
+  asked back whether one is wanted on top.
 - "Tank crew hops out": the original mod sends a tank's crew out for a broken hull, or a broken track
   together with weapon damage, and other vehicles' crews for broken parts. A tank with only a broken
   track keeps its crew in (seen). Widening that is a change to the original's module: not done.

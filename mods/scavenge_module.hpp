@@ -61,11 +61,9 @@ inline Tags tags(Address def) {
     t.firearm = t.weapon && (t.light || t.heavy || t.sidearm || t.specialist);
     return t;
 }
-// A medic and a mechanic keep their hands free for their work. Every soldier's breed carries the
-// mechanic ability on this build: an ordinary soldier repairs at rate 0.5 (measured: rifleman, squad
-// leader, submachine gunner, medic), a pioneer at 1.0. Asking only whether the ability is there made
+// A medic and a mechanic keep their hands free for their work. A mechanic is a man who repairs faster
+// than an ordinary soldier (`s::ordinary_repair_rate`): asking only whether the ability is there made
 // every man a specialist, and no rifleman ever took a heavy weapon.
-inline constexpr float ordinary_repair_rate = .5f;
 inline bool specialist(Address actor) {
     const auto breed = read<Address>(actor, 0x1390);
     const auto abilities = breed ? s::span(breed + 0x528, 0x20) : s::Span{};
@@ -74,7 +72,7 @@ inline bool specialist(Address actor) {
         const auto info = read<Address>(p);
         const auto vt = read<Address>(info);
         if (vt == s::base + runtime::table().vt.info_medic ||
-            (vt == s::base + runtime::table().vt.info_mechanic && read<float>(info, 0x1c) > ordinary_repair_rate))
+            (vt == s::base + runtime::table().vt.info_mechanic && read<float>(info, 0x1c) > s::ordinary_repair_rate))
             return true;
     }
     return false;
@@ -227,19 +225,22 @@ inline void preempt(Address actor) {
         j->move.abandon();
     }
 }
-// A man who is down and can still be revived is near this point: the weapon lying there is his, and
-// he takes it up again when the medic has him on his feet. Nobody takes it from him.
+// A weapon on the ground beside an ally who is down and can still be revived is his: he takes it up
+// again when the medic has him on his feet, and nobody takes it from him. Not when a dead man of his
+// side lies there too: then it is as likely the dead man's (a gunner killed where a comrade, or the
+// medic who came for him, was only wounded), and a weapon left lying serves nobody.
 inline constexpr float patient_keeps_metres = 4.f;
 inline bool patient_near(const World& w, Address actor, Vec3 point) {
-    bool found = false;
+    bool wounded = false, dead = false;
     s::actors(w, [&](Address a) {
-        if (found || a == actor || !(read<s::Byte>(a, 0x30) & 4) || !s::within(s::pos(a), point, patient_keeps_metres * w.length))
+        if (a == actor || !(read<s::Byte>(a, 0x30) & 4) || !s::within(s::pos(a), point, patient_keeps_metres * w.length) ||
+            !s::smoke::allies(s::base, s::owner(actor), s::owner(a)))
             return;
         const auto vit = read<Address>(read<Address>(a, 0x578), 0x18);
         const unsigned state = vit ? read<unsigned>(vit, 0x174) : 0;
-        found = (state & 6) && !(state & 1) && s::smoke::allies(s::base, s::owner(actor), s::owner(a));
+        (state & 1 ? dead : wounded) |= (state & 7) != 0;
     });
-    return found;
+    return wounded && !dead;
 }
 inline Candidate choose(const World& w, Address actor, const Demand& d) {
     Candidate best{};
@@ -259,7 +260,8 @@ inline Candidate choose(const World& w, Address actor, const Demand& d) {
                         s::smoke::distance2(self, s::pos(source))};
             if (!policy::firearm(need)) c.source.mid = 0; // Corpse can outlive its active actor-map entry.
             if (better(c, best) && !reserved(source) && !squad::occupied(source) &&
-                !s::visible_near_point(actor, s::pos(source), 18 * w.length))
+                !s::visible_near_point(actor, s::pos(source), 18 * w.length) &&
+                !(need == Need::heavy_weapon && patient_near(w, actor, s::pos(source))))
                 best = c;
         };
         if (auto item = ground_item(source)) {
@@ -268,8 +270,7 @@ inline Candidate choose(const World& w, Address actor, const Demand& d) {
             if (!t.weapon || read<int>(item, 0x48) <= 0) return;
             const bool loaded = supply::loaded_chamber(item);
             if (d.rearm && t.light && (loaded || s::loose_ammo(actor, def).total > 0)) consider(Need::rearm, item);
-            if (d.upgrade && t.heavy && loaded && !patient_near(w, actor, s::pos(source)))
-                consider(Need::heavy_weapon, item);
+            if (d.upgrade && t.heavy && loaded) consider(Need::heavy_weapon, item);
         } else if ((d.bandage || d.ammo) && corpse(source) && s::inventory_free(source)) {
             if (d.bandage) consider(Need::corpse_bandage, stock(source, Need::corpse_bandage, 0).item);
             if (d.ammo) consider(Need::corpse_ammo, stock(source, Need::corpse_ammo, d.gun).item);

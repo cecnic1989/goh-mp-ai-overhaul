@@ -137,6 +137,19 @@ inline bool dead_human(Address a) {
     const auto vitality = read<Address>(read<Address>(a, 0x578), 0x18);
     return vitality && (read<unsigned>(vitality, 0x174) & 1);
 }
+// Neither dead nor down: vitality bit 0 is final death, bits 1 and 2 a man who can be revived.
+inline bool on_feet(Address a) {
+    if (!live_entity(a) || !(read<Byte>(a, 0x30) & 4)) return false;
+    const auto vitality = read<Address>(read<Address>(a, 0x578), 0x18);
+    return vitality && !(read<unsigned>(vitality, 0x174) & 7);
+}
+// Every soldier's breed carries the mechanic ability on this build: an ordinary man repairs at this
+// rate (measured: rifleman, squad leader, submachine gunner, medic), a pioneer at 1.0. Only a faster
+// man is a mechanic by trade.
+inline constexpr float ordinary_repair_rate = .5f;
+// Between the infantry and the vehicle modules, which are built apart. Set at start-up; either may be null.
+inline bool (*repairing)(Address man) = nullptr;     // the field mechanic has this man at a vehicle
+inline bool (*keeps_hidden)(Address man) = nullptr;  // a recon scout: he leaves his place for nothing
 // The player's own human soldiers, alive: returns the brain, or 0 for anything else.
 inline Address user_human(Address a) {
     if (!(read<Byte>(a, 0x30) & 4) || dead_human(a)) return 0;

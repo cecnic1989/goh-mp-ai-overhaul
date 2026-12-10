@@ -77,6 +77,14 @@ inline Vec3 common_facing(const Vec3* headings, unsigned n) {
     const float len = std::hypot(x, y);
     return n && len >= agree * static_cast<float>(n) ? Vec3{x / len, y / len, 0} : Vec3{};
 }
+// The squad's front. Men who face much the same way: that way. Men facing every way (just out of a
+// fight, or just arrived): the way their leader faces, so the squad still has one front and its works
+// lie parallel. All-round, {}, only when there is no leader's heading to go by.
+inline Vec3 front(const Vec3* headings, unsigned n, const Vec3* leader) {
+    const Vec3 common = common_facing(headings, n);
+    if (common.x != 0.f || common.y != 0.f || !leader) return common;
+    return *leader;
+}
 // All-round, every place is judged against an enemy straight out from the centre through it.
 inline Vec3 outward(Vec3 centre, Vec3 at, float distance, Vec3 otherwise) {
     const float dx = at.x - centre.x, dy = at.y - centre.y, len = std::hypot(dx, dy);
@@ -429,8 +437,11 @@ inline bool may_shift(bool beside_loss, bool looked_recently, bool another_movin
 inline constexpr float refill_most = 600.f;
 // No man is sent to a lost man's place while an enemy is known within this of it (metres).
 inline constexpr float gap_clear = 30.f;
-constexpr bool may_refill(bool in_open, bool fighting, bool looked_recently, bool another_moving, bool orderable) {
-    return in_open && !fighting && !looked_recently && !another_moving && orderable;
+// How often a man's weapon is looked at again (seconds).
+inline constexpr float role_seconds = 3.f;
+// (Who may have which place is asked per place: `takes_place`.)
+constexpr bool may_refill(bool fighting, bool looked_recently, bool another_moving, bool orderable) {
+    return !fighting && !looked_recently && !another_moving && orderable;
 }
 // A fallen man's weapon. The original mod already lets an idle regular rifleman take a loaded machine
 // gun or anti-tank weapon that lies within 16 m of him, and his ammunition (its scavenge module), and
@@ -441,6 +452,14 @@ constexpr bool key_weapon(Role role) { return role == Role::mg || role == Role::
 constexpr bool may_take_over(bool rifleman, bool in_open, bool rifleman_in_open) {
     return rifleman && (in_open || !rifleman_in_open);
 }
+// May this man have this lost place? A key man's place is the rifleman's who takes over the weapon;
+// with no rifleman left to do that, and for every other lost place, cover goes to a man in the open.
+constexpr bool takes_place(bool key, bool cover, bool takes_over, bool in_open, bool rifleman_left) {
+    return key && rifleman_left ? takes_over : cover && in_open;
+}
+// A man seen without his key weapon is still its man for this long (seconds): he may be getting up
+// from a wound, with the weapon at his feet.
+inline constexpr float role_lower_seconds = 30.f;
 // The soldier's own decision, taken every tick while he holds his place; the first that applies wins.
 // (The player's order comes before all of it: see tick.) What he notices:
 struct Senses {
@@ -511,11 +530,12 @@ struct Post {
     State state{};
     Byte returns{};
     bool cover{};      // his place is a cover place of the plan
-    policy::Role role{}; // by his weapon, when the defence began and as last looked at
+    policy::Role role{}; // by his weapon, as last seen on his feet (an anti-tank man stays when armour comes)
+    Tick role_seen{};    // when it was last looked at
+    Tick role_lower{};   // since when he is seen with a lesser weapon than `role`; 0 = he is not
     bool took_over{};    // he was brought to a fallen man's place for the weapon: he moves up no more
     bool in_cover{};   // he was sent with the game's own cover order
     Tick logged{};     // verbose log only: when his whereabouts were last written
-    bool fights_armour{}; // an anti-tank man: he stays when armour comes
     s::Vec3 danger{};  // in a refuge: where the armour was that he hid from
     bool prone{};     // the defence put him prone
     bool held_before{}; // he was on Hold Position when the defence began: he is left on it when it ends
@@ -714,11 +734,13 @@ inline bool fighting(const s::World& w, s::Vec3 centre) {
     }
     return false;
 }
-// Is a rifleman of the defence around `centre` lying in the open?
-inline bool rifleman_in_open(s::Vec3 centre) {
+// Is there a rifleman of the defence around `centre` who could still take over a weapon (`open_only`:
+// one who lies in the open)?
+inline bool rifleman_left(s::Vec3 centre, bool open_only) {
     for (unsigned i = 0; i < post_count; ++i)
         if (posts[i].centre.x == centre.x && posts[i].centre.y == centre.y && posts[i].role == policy::Role::rifle &&
-            !posts[i].took_over && !posts[i].in_cover && !posts[i].aloft && !posts[i].commanded && !posts[i].stood_down)
+            !posts[i].took_over && !posts[i].aloft && !posts[i].commanded && !posts[i].stood_down &&
+            !(open_only && posts[i].in_cover))
             return true;
     return false;
 }
@@ -763,13 +785,12 @@ inline void sweep(const s::World& w) {
         const auto man = s::resolve(w, posts[i].man);
         if (man && !s::dead_human(man)) continue;
         if (posts[i].state == Post::State::holding) {
+            const bool key = policy::key_weapon(posts[i].role) && !posts[i].aloft; // a window is no place to take over
             losses[next_loss++ % losses.size()] = {posts[i].goal, w.now, true, posts[i].centre,
-                                                   posts[i].in_cover && !posts[i].aloft,
-                                                   policy::key_weapon(posts[i].role) && !posts[i].aloft};
+                                                   posts[i].in_cover && !posts[i].aloft, key};
             ++stat_losses;
             log::write(log::Level::verbose, "DEFEND-LOSS at=(%.0f %.0f)%s", static_cast<double>(posts[i].goal.x),
-                       static_cast<double>(posts[i].goal.y),
-                       policy::key_weapon(posts[i].role) ? " key weapon" : "");
+                       static_cast<double>(posts[i].goal.y), key ? " key weapon" : "");
         }
         drop(&posts[i]);
     }
@@ -887,7 +908,17 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
     }
     const float metre = w.length;
     const float radius = policy::area_radius(n, metre);
-    const s::Vec3 facing = policy::common_facing(headings.data(), n);
+    // The leader: the man the men's group names, if he is one of them and his heading is known.
+    const s::Vec3* leading = nullptr;
+    if (s::live_runtime(w) && n)
+        if (const Address group = read<Address>(read<Address>(men[0], 0xdc8), 0x100))
+            for (unsigned i = 0; i < n; ++i)
+                if (men[i] == read<Address>(group, 0xa8) && (headings[i].x != 0.f || headings[i].y != 0.f))
+                    leading = &headings[i];
+    const s::Vec3 facing = policy::front(headings.data(), n, leading);
+    if (leading && facing.x == leading->x && facing.y == leading->y)
+        log::write(log::Level::verbose, "DEFEND-FRONT the leader's facing (%.2f %.2f)", static_cast<double>(facing.x),
+                   static_cast<double>(facing.y));
     const bool has_facing = facing.x != 0.f || facing.y != 0.f;
     const auto towards = [&](s::Vec3 a, s::Vec3 b, s::Vec3 otherwise) {
         const float dx = b.x - a.x, dy = b.y - a.y, len = std::hypot(dx, dy);
@@ -982,21 +1013,22 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
         for (unsigned i = 0; i < n && !own; ++i) own = other.man.matches(men[i]);
         if (!own && other_count < others.size()) others[other_count++] = at;
     }
-    // And every other soldier of the player's side or an ally's who is on this ground, fortified or
-    // not: where he is counts as taken, so nobody is sent on top of him or into the cover he lies at.
+    // And every other soldier of the player's side or an ally's who stands on this ground with nothing
+    // to do, fortified or not: where he is counts as taken, so nobody is sent on top of him or into
+    // the cover he lies at. Not a man with an order (he is on his way somewhere), not a man mounted or
+    // in a house (he takes no ground), and not a man whose post above already stands for him.
     const unsigned posted = other_count;
     if (s::live_runtime(w) && n)
         s::actors(w, [&](Address a) {
-            if (other_count >= others.size() || !(read<Byte>(a, 0x30) & 4) || s::dead_human(a) ||
+            if (other_count >= others.size() || !s::on_feet(a) || seated(a) || !s::free_slot(a) ||
                 !goh::auto_smoke::allies(w.base, s::owner(men[0]), s::owner(a)))
                 return;
             const s::Vec3 at = s::pos(a);
             if (!near_xy(at, origin, radius + policy::vantage_most * metre)) return;
             for (unsigned i = 0; i < n; ++i)
                 if (a == men[i]) return;
+            if (const Post* his = post_of(a); his && !his->commanded && !his->stood_down) return;
             others[other_count++] = at;
-            log::write(log::Level::verbose, "DEFEND-FRIEND at=(%.0f %.0f)", static_cast<double>(at.x),
-                       static_cast<double>(at.y));
         });
     log::write(log::Level::verbose, "DEFEND-OTHERS posts=%u friends=%u", posted, other_count - posted);
     for (const float wider : {1.f, 1.5f, 2.f}) {
@@ -1043,7 +1075,6 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
         post.radius = reach;
         post.threat = has_facing ? threat : policy::outward(origin, post.spot, threat_range * metre, threat);
         post.front = facing;
-        post.fights_armour = roles[man] == Role::at;
         post.role = roles[man];
         post.since = w.now;
         covers += post.cover;
@@ -1503,7 +1534,7 @@ inline void tick(const s::World& w, Address actor) {
     const auto flee = [&] {
         s::Vec3 tank{};
         // In his refuge: on again only when the armour has come round to another side of it.
-        if (react_armour && !p->fights_armour && armour_seen && armour_seen(w, actor, policy::armour_close * L, tank) &&
+        if (react_armour && p->role != policy::Role::at && armour_seen && armour_seen(w, actor, policy::armour_close * L, tank) &&
             !(p->refuge == policy::Refuge::armour && policy::same_side(at, tank, p->danger)))
             return take_refuge(policy::Refuge::armour, tank, policy::armour_back, "armour close, getting out of sight");
         return false;
@@ -1833,7 +1864,7 @@ inline void tick(const s::World& w, Address actor) {
             sense.shells = d::recent(d::impacts, w, p->goal, policy::shell_watch * L, policy::duck_seconds, centre, nearest);
         sense.down = p->ducked != 0;
         sense.armour_close = react_armour && armour_seen && armour_seen(w, actor, policy::armour_close * L, tank);
-        sense.fights_armour = p->fights_armour || (fights_armour && fights_armour(actor));
+        sense.fights_armour = p->role == policy::Role::at || (fights_armour && fights_armour(actor));
         sense.shielded = p->in_cover && policy::same_side(p->goal, tank, p->threat);
         sense.beside_loss = react_losses && d::lost_near(p->goal);
         auto act = policy::decide(sense);
@@ -1852,6 +1883,34 @@ inline void tick(const s::World& w, Address actor) {
         case policy::Act::stay: {
             // Cover a lost man of this defence held, quiet since: one man from the open takes it over.
             if (!react_losses || !s::live_runtime(w)) break;
+            // What he carries, looked at every few seconds while he is on his feet: he may have taken
+            // up a fallen man's weapon. (A man who is hit drops his, and is still the gunner whose place
+            // and weapon are to be taken over: `sweep` reads the role when he is lost.)
+            if (role_of && (!p->role_seen || w.now - p->role_seen > w.duration(policy::role_seconds)) &&
+                s::on_feet(actor)) {
+                p->role_seen = w.now;
+                const auto role = role_of(actor);
+                // A key weapon in his hands counts at once; its loss only when it has lasted (a man
+                // getting up from a wound has his at his feet for a moment).
+                const bool lower = policy::key_weapon(p->role) && !policy::key_weapon(role);
+                if (role == p->role || !lower) p->role_lower = 0;
+                if (lower && !p->role_lower) p->role_lower = w.now;
+                if (role != p->role && (!lower || w.now - p->role_lower > w.duration(policy::role_lower_seconds))) {
+                    log::write(log::Level::verbose, "DEFEND-WEAPON man=%u role %u -> %u", read<unsigned>(actor, 0xC0),
+                               static_cast<unsigned>(p->role), static_cast<unsigned>(role));
+                    p->role = role;
+                    p->role_lower = 0;
+                }
+            }
+            if (p->took_over) break;
+            // A place of this defence, lost long enough ago and not too long: the rare case. With none,
+            // nothing more is asked.
+            const auto open = [&](const d::Loss& loss) {
+                return loss.live && loss.centre.x == p->centre.x && loss.centre.y == p->centre.y &&
+                       w.now - loss.when > w.duration(policy::loss_seconds) &&
+                       w.now - loss.when < w.duration(policy::refill_most);
+            };
+            if (std::none_of(d::losses.begin(), d::losses.end(), open)) break;
             // A place a man of the defence holds or is on his way to is no gap (the entry stays, for
             // the case that he does not get there).
             const auto held = [&](s::Vec3 place) {
@@ -1859,76 +1918,79 @@ inline void tick(const s::World& w, Address actor) {
                     if (!d::posts[i].aloft && d::near_xy(d::posts[i].goal, place, 1.5f * L)) return true;
                 return false;
             };
-            // He may have taken up a fallen man's weapon since. (Never the other way: a man who is hit
-            // drops his, and is still the gunner whose place and weapon are to be taken over.)
-            if (role_of)
-                if (const auto role = role_of(actor); role != p->role && policy::key_weapon(role)) {
-                    log::write(log::Level::verbose, "DEFEND-WEAPON man=%u role %u -> %u", read<unsigned>(actor, 0xC0),
-                               static_cast<unsigned>(p->role), static_cast<unsigned>(role));
-                    p->role = role;
-                }
-            if (p->took_over) break;
             // (Not the medic: his place is the middle, never the front.)
             const bool in_open = !p->in_cover && !p->aloft && p->role != policy::Role::medic;
+            const bool looked = p->looked && w.now - p->looked < w.duration(policy::shift_seconds);
+            if (!policy::may_refill(d::fighting(w, p->centre), looked, d::someone_shifting(),
+                                    s::free_slot(actor) && ours()))
+                break;
+            p->looked = w.now; // whatever comes of it: no second look for shift_seconds
             // A fallen man's machine gun or anti-tank weapon comes first, and is a rifleman's to take.
             const bool takes = !p->aloft && policy::may_take_over(p->role == policy::Role::rifle, in_open,
-                                                                 d::rifleman_in_open(p->centre));
+                                                                 d::rifleman_left(p->centre, true));
+            const bool rifleman_left = d::rifleman_left(p->centre, false);
             d::Loss* gap = nullptr;
-            for (auto& loss : d::losses)
-                if (loss.live && (loss.key ? takes : loss.cover && in_open) && loss.centre.x == p->centre.x &&
-                    loss.centre.y == p->centre.y && w.now - loss.when > w.duration(policy::loss_seconds) &&
-                    w.now - loss.when < w.duration(policy::refill_most) && !held(loss.at) &&
-                    (!gap || loss.key > gap->key ||
-                     (loss.key == gap->key &&
-                      auto_smoke::distance2(at, loss.at) < auto_smoke::distance2(at, gap->at))))
+            bool barred = false; // a place that would be his has the enemy at or close to it
+            for (auto& loss : d::losses) {
+                if (!open(loss) || !policy::takes_place(loss.key, loss.cover, takes, in_open, rifleman_left) ||
+                    held(loss.at) ||
+                    (gap && (loss.key < gap->key ||
+                             (loss.key == gap->key &&
+                              auto_smoke::distance2(at, loss.at) >= auto_smoke::distance2(at, gap->at)))))
+                    continue;
+                // Not into a place the enemy is at or close to: that gap stays, and is looked at again
+                // later; another that is clear may be taken meanwhile.
+                if (s::post_overrun(w, actor, loss.at, policy::gap_clear))
+                    barred = true;
+                else
                     gap = &loss;
-            const bool looked = p->looked && w.now - p->looked < w.duration(policy::shift_seconds);
-            if (!gap || !policy::may_refill(true, d::fighting(w, p->centre), looked, d::someone_shifting(),
-                                            s::free_slot(actor) && ours()))
-                break;
-            p->looked = w.now;
-            // Not into a place the enemy is at or close to: the gap stays, and is looked at again later.
-            if (s::post_overrun(w, actor, gap->at, policy::gap_clear)) {
-                note("the lost man's place is not clear of the enemy");
+            }
+            if (!gap) {
+                if (barred) note("the lost man's place is not clear of the enemy");
                 break;
             }
-            if (gap->key) {
-                // His place from now on, taken up as any place of the plan is: the cover there if it
-                // was one, the spot itself otherwise. The weapon is the original mod's to hand him.
+            const auto rise = [&] { // what every move up begins with; one man at a time
                 if (p->prone && stand_up) stand_up(actor);
                 p->prone = false;
-                p->spot = gap->at;
-                p->cover = gap->cover;
-                p->upstairs = false;
-                p->returns = 0;
-                p->shifting = true; // one man at a time
-                p->took_over = true;
-                gap->live = false;  // one try: a place he cannot reach is not asked for again
+                p->shifting = true;
                 ++stat_shifts;
-                note("moving up to a fallen man's place and weapon");
-                p->state = Post::State::pending;
-                p->since = w.now;
-                break;
-            }
+            };
+            // A key man's place with a rifleman to take over the weapon: his place from now on (he moves
+            // up no more), the cover there if there is any, the spot itself otherwise; the weapon is the
+            // original mod's to hand him. Every other lost place: its cover, or nothing.
+            const bool take_over = gap->key && takes;
             const s::Vec3 own = std::exchange(p->spot, gap->at);
+            const bool on_hold = mode() == 1; // Hold Position would walk him back
             s::Vec3 found{};
-            if (const Address job = d::find_cover(w, actor, p, 1.5f, found)) {
-                if (p->prone && stand_up) stand_up(actor);
-                p->prone = false;
-                if (mode() == 1) set_mode(0), p->lifted = true; // Hold Position would walk him back
+            if (const Address job = gap->cover ? d::find_cover(w, actor, p, 1.5f, found) : 0) {
+                rise();
+                if (on_hold) set_mode(0), p->lifted = true;
                 p->cover_job = job;
                 s::attach(actor, job);
                 p->goal = found;
                 p->cover = p->in_cover = true;
-                p->shifting = true; // one man at a time
-                ++stat_shifts;
-                walking("moving up to the cover a lost man held");
+            } else if (take_over) {
+                if (on_hold) set_mode(0);
+                if (!s::move(actor, gap->at, d::permit, p->order)) {
+                    if (on_hold) set_mode(1);
+                    p->spot = own; // he stays where he is, and the place is asked for again
+                    note("cannot go to the fallen man's place");
+                    break;
+                }
+                rise();
+                if (on_hold) p->lifted = true;
+                p->cover_job = 0;
+                p->goal = gap->at;
+                p->cover = p->in_cover = false;
             } else {
                 p->spot = own;
                 // Gone for good, unless the place is only barred for now (another man lost beside it).
                 if (!d::taken_or_lost(gap->at)) gap->live = false;
                 note("no cover left where a man was lost");
+                break;
             }
+            if (take_over) p->took_over = true, gap->live = false; // one try a place
+            walking(take_over ? "moving up to a fallen man's place and weapon" : "moving up to the cover a lost man held");
             break;
         }
         case policy::Act::break_sight: break;

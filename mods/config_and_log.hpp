@@ -77,6 +77,7 @@ struct ModuleToggles {
     bool overflow_cover{true};
     bool weapon_team_cohesion{true};
     bool mg_crew_small_arms{true};
+    bool field_mechanic{true};
     bool movement_recovery{true};
     bool convoy_spacing{true};
     bool cover_frag{true};
@@ -375,6 +376,8 @@ inline Settings parse_ini(std::string_view text) {
                             m.weapon_team_cohesion = detail::parse_bool(val, m.weapon_team_cohesion);
                         else if (key == "mg_crew_small_arms")
                             m.mg_crew_small_arms = detail::parse_bool(val, m.mg_crew_small_arms);
+                        else if (key == "field_mechanic")
+                            m.field_mechanic = detail::parse_bool(val, m.field_mechanic);
                         else if (key == "movement_recovery")
                             m.movement_recovery = detail::parse_bool(val, m.movement_recovery);
                         else if (key == "convoy_spacing")

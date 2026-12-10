@@ -351,7 +351,7 @@ inline void run() {
     assert(d::corpse(body.ptr()));
     assert(!d::specialist(soldier.ptr()));
     // Every soldier's breed carries the mechanic ability at the ordinary rate: that alone is no trade.
-    soldier.human.set_mechanic(s::base, d::ordinary_repair_rate);
+    soldier.human.set_mechanic(s::base, s::ordinary_repair_rate);
     assert(!d::specialist(soldier.ptr()));
     soldier.human.set_medic(s::base);
     assert(d::specialist(soldier.ptr()));

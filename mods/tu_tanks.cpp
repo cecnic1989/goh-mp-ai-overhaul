@@ -41,6 +41,7 @@ bool stage_hooks(runtime::Address base, const char* sha, HookCreateFn create, Ho
     }
 
     tank_auto_repair::log_sink = &log::sink_summary;
+    ai_support::repairing = &field_mechanic::occupied;
     g_RepairOk = tank_auto_repair::prepare_hooks(base, sha, create, remove);
     if (!g_RepairOk) {
         log::write(log::Level::error, "ERROR: tank_auto_repair::prepare_hooks failed");
@@ -112,8 +113,12 @@ void with_actor_quant(runtime::Address actor, ActorQuantNextFn next, void* ctx) 
     if (!present()) return;
     if (vehicle) recrew_weapons::on_vehicle_observe(current, actor);
     tank_auto_repair::on_actor_post_quant(actor);
-    if (!vehicle && present()) field_mechanic::tick(actor);
-    if (!vehicle || !present()) return;
+    if (!present()) return;
+    if (!vehicle) {
+        // After the repair module's own look: it sets the thread this runs on.
+        if (config::active().modules.field_mechanic) field_mechanic::tick(actor);
+        return;
+    }
     if (config::active().modules.transport_unload) {
         safe_disembark::on_actor_post_quant(actor);
         if (!present()) return;

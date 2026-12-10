@@ -664,10 +664,14 @@ inline Address smart_destroy(Address o, unsigned flags) {
     }
     return original_destroy(o, flags);
 }
+// The game's SmartRepair order for this vehicle, at this man's rate. (Also the field mechanic's.)
+inline Address repair_order(Address vehicle, float rate) {
+    return native<Address (*)(Address, float)>(0x915070)(vehicle, rate);
+}
 inline bool smart(Crew& c, Address h, Address a) {
     if (!ready(h)) return false;
     const float rate = skill(h).rate;
-    auto o = native<Address (*)(Address, float)>(0x915070)(a, rate);
+    auto o = repair_order(a, rate);
     c.smart = o;
     if (!install(h, o)) {
         c.smart = 0;

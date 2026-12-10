@@ -75,9 +75,15 @@ int main() {
             assert(near_value(on_him.y, -50.f) && near_value(on_him.x, 0.f));
         }
         // a man shifts only beside a loss, not twice in a row, one at a time, and only when orderable
-        static_assert(p::may_refill(true, false, false, false, true) && !p::may_refill(false, false, false, false, true) &&
-                      !p::may_refill(true, true, false, false, true) && !p::may_refill(true, false, true, false, true) &&
-                      !p::may_refill(true, false, false, true, true) && !p::may_refill(true, false, false, false, false));
+        static_assert(p::may_refill(false, false, false, true) && !p::may_refill(true, false, false, true) &&
+                      !p::may_refill(false, true, false, true) && !p::may_refill(false, false, true, true) &&
+                      !p::may_refill(false, false, false, false));
+        // Who may have a lost place: a key man's place is the rifleman's who takes over; cover goes to a
+        // man in the open, also a key man's cover once no rifleman is left for the weapon.
+        static_assert(p::takes_place(true, true, true, false, true) && !p::takes_place(true, true, false, true, true) &&
+                      p::takes_place(true, true, false, true, false) && !p::takes_place(true, false, false, true, false) &&
+                      p::takes_place(false, true, false, true, true) && !p::takes_place(false, true, true, false, true) &&
+                      !p::takes_place(false, false, true, true, true));
         // A fallen man's weapon: the machine gun and the anti-tank weapon; a rifleman's to take, one in
         // the open before one in cover.
         static_assert(p::key_weapon(p::Role::mg) && p::key_weapon(p::Role::at) && !p::key_weapon(p::Role::rifle) &&
@@ -303,6 +309,10 @@ int main() {
             assert(m.y > m.x && m.x > 0.f && near_value(std::hypot(m.x, m.y), 1.f));
             const auto none = p::common_facing(around, 4);
             assert(none.x == 0.f && none.y == 0.f && p::common_facing(same, 0).y == 0.f);
+            // Men facing every way take their leader's facing; men who agree keep their own; no leader, all-round.
+            const p::Vec3 lead{-1, 0, 0};
+            assert(p::front(around, 4, &lead).x == -1.f && p::front(around, 4, nullptr).x == 0.f &&
+                   p::front(around, 4, nullptr).y == 0.f && near_value(p::front(same, 3, &lead).y, 1.f));
             const p::Vec3 split[]{north, south, north}; // two against one: a third of the full length, under `agree`
             assert(p::common_facing(split, 3).y == 0.f);
         }

@@ -5,16 +5,18 @@
 namespace p = goh::field_mechanic::policy;
 
 int main() {
-    // Every soldier's breed carries the mechanic ability at rate 0.5: only a faster man is a mechanic.
-    static_assert(!p::mechanic(true, .5f) && p::mechanic(true, 1.f) && !p::mechanic(false, 1.f));
-    // He goes when everything holds...
-    static_assert(p::goes(true, true, 1, false, false, true, 1, false));
-    // ...and not when he is no mechanic, is busy or mounted, has no kit, belongs to a vehicle's crew, has
-    // an enemy close, the vehicle may not be worked on, every damaged part is taken, or it is in a fight.
-    static_assert(!p::goes(false, true, 1, false, false, true, 1, false) && !p::goes(true, false, 1, false, false, true, 1, false) &&
-                  !p::goes(true, true, 0, false, false, true, 1, false) && !p::goes(true, true, 1, true, false, true, 1, false) &&
-                  !p::goes(true, true, 1, false, true, true, 1, false) && !p::goes(true, true, 1, false, false, false, 1, false) &&
-                  !p::goes(true, true, 1, false, false, true, 0, false) && !p::goes(true, true, 1, false, false, true, 1, true));
+    // Every soldier's breed carries the mechanic ability at the ordinary rate: only a faster man is a mechanic.
+    static_assert(!p::mechanic(true, goh::ai_support::ordinary_repair_rate) && p::mechanic(true, 1.f) &&
+                  !p::mechanic(false, 1.f));
+    // The man goes when he is idle on foot with a kit, belongs to no crew and has no enemy close.
+    static_assert(p::man_ready(true, 1, false, false) && !p::man_ready(false, 1, false, false) &&
+                  !p::man_ready(true, 0, false, false) && !p::man_ready(true, 1, true, false) &&
+                  !p::man_ready(true, 1, false, true));
+    // The vehicle: allowed by the repair module, with a damaged part nobody has taken, and in no fight.
+    static_assert(p::vehicle_ready(true, 1, false) && !p::vehicle_ready(false, 1, false) &&
+                  !p::vehicle_ready(true, 0, false) && !p::vehicle_ready(true, 1, true));
+    // The module has its own switch, on by default.
+    static_assert(goh::config::ModuleToggles{}.field_mechanic);
     std::puts("Field mechanic fixtures passed.");
     return 0;
 }

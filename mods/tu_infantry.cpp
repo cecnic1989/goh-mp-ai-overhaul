@@ -228,9 +228,14 @@ void on_hooks_enabled(runtime::Address base) {
     defend_position::fights_armour = close_grenade::holds_ranged_at;
     // The mod's errands: the medic's work, a resupply trip, ammunition or a bandage carried to a
     // squadmate, scavenging, manning a gun.
+    // A recon scout stays hidden: the field mechanic (built with the vehicle modules) asks here.
+    ai_support::keeps_hidden = [](runtime::Address a) -> bool {
+        return config::active().modules.recon_area && recon_area::detail::scout_of(a) != nullptr;
+    };
     defend_position::on_errand = [](runtime::Address a) -> bool {
         return auto_medic::occupied(a) || auto_resupply::occupied(a) || squad_logistics::occupied(a) ||
-               scavenge::detail::occupied(a) || recrew_weapons::detail::occupied(a);
+               scavenge::detail::occupied(a) || recrew_weapons::detail::occupied(a) ||
+               (ai_support::repairing && ai_support::repairing(a));
     };
     // 0 standing, 1 prone. Left alone when the chassis is not his own, or he is in that posture, on
     // his way to it or between postures (3) already: the same care hit_the_dirt takes with this setter.
