@@ -12,6 +12,7 @@
 #include "ai_modules.hpp"
 #include "config_and_log.hpp"
 #include "tank_auto_repair_module.hpp"
+#include "field_mechanic_module.hpp"
 #include "tank_crew_fill_module.hpp"
 #include "tank_crusher_module.hpp"
 #include "tank_facing_module.hpp"
@@ -111,6 +112,7 @@ void with_actor_quant(runtime::Address actor, ActorQuantNextFn next, void* ctx) 
     if (!present()) return;
     if (vehicle) recrew_weapons::on_vehicle_observe(current, actor);
     tank_auto_repair::on_actor_post_quant(actor);
+    if (!vehicle && present()) field_mechanic::tick(actor);
     if (!vehicle || !present()) return;
     if (config::active().modules.transport_unload) {
         safe_disembark::on_actor_post_quant(actor);
