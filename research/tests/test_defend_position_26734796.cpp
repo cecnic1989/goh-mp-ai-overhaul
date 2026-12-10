@@ -317,6 +317,10 @@ int main() {
             const p::Vec3 foes[]{east, east, north};
             assert(p::front(same, 3, &lead, foes, 3).x > .8f && p::front(same, 3, &lead, around, 4).x == -1.f &&
                    p::front(same, 3, &lead, foes, 0).x == -1.f);
+            // A defence beside it gives its front before the leader does; the enemy still comes first.
+            const p::Vec3 next{0, -1, 0}, nobody{};
+            assert(p::front(same, 3, &lead, foes, 0, &next).y == -1.f && p::front(same, 3, &lead, foes, 0, &nobody).x == -1.f &&
+                   p::front(same, 3, &lead, foes, 3, &next).x > .8f);
             const p::Vec3 split[]{north, south, north}; // two against one: a third of the full length, under `agree`
             assert(p::common_facing(split, 3).y == 0.f);
         }
@@ -341,6 +345,9 @@ int main() {
         assert(p::suits(R::sniper, true, -.6f, .5f, .8f) > p::suits(R::sniper, true, .6f, .5f, .8f));
         assert(p::suits(R::mg, true, .3f, 0, .3f) > p::suits(R::mg, true, .3f, .8f, .9f));
         assert(p::suits(R::at, true, 0, .9f, .9f) > p::suits(R::at, true, .9f, 0, .9f));
+        // With a neighbour the machine gun takes its squad's outer flank, not the axis, and never the inner one.
+        assert(p::suits(R::mg, true, .3f, .8f, .9f, false, .8f) > p::suits(R::mg, true, .3f, 0, .3f, false, 0) &&
+               p::suits(R::mg, true, .3f, 0, .3f, false, 0) > p::suits(R::mg, true, .3f, .8f, .9f, false, -.8f));
         assert(p::suits(R::rifle, true, .9f, 0, .9f) == p::suits(R::rifle, false, 0, 0, 0));
         // all round: medic and sniper inside, the others on the edge
         assert(p::suits(R::medic, false, 0, 0, .1f) > p::suits(R::medic, false, 0, 0, .9f));

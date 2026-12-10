@@ -78,16 +78,23 @@ inline Vec3 common_facing(const Vec3* headings, unsigned n) {
     return n && len >= agree * static_cast<float>(n) ? Vec3{x / len, y / len, 0} : Vec3{};
 }
 // The squad's front, in this order: towards the enemy its side knows of nearby (`enemy`: the unit
-// directions to them, summed by `common_facing`, so enemies on every side give none); the way its
+// directions to them, summed by `common_facing`, so enemies on every side give none); the front of a
+// defence already standing beside it (`neighbour`: squads side by side hold one line); the way its
 // leader faces (the player's to set, and one man's heading does not follow the last walk as the
 // average does); the way the men face. All-round, {}, only when none of these gives a direction.
 inline constexpr float front_enemy_metres = 150.f;  // how near a known enemy sets the front
 inline constexpr float front_enemy_seconds = 30.f;  // seen now or this recently
+inline constexpr float neighbour_metres = 40.f;     // a defence this near the area's edge is "beside it"
 inline Vec3 front(const Vec3* headings, unsigned n, const Vec3* leader, const Vec3* enemy = nullptr,
-                  unsigned enemies = 0) {
+                  unsigned enemies = 0, const Vec3* neighbour = nullptr) {
     if (const Vec3 to = common_facing(enemy, enemies); to.x != 0.f || to.y != 0.f) return to;
+    if (neighbour && (neighbour->x != 0.f || neighbour->y != 0.f)) return *neighbour;
     return leader ? *leader : common_facing(headings, n);
 }
+// With a defence beside it, a squad's machine gun goes to its own outer flank, so the two guns stand
+// at the ends of the shared line and fire across its front. `outer`: how far a spot lies to the side
+// away from the neighbour (in the area's reach; negative towards him; 0 with no neighbour).
+inline constexpr float outer_worth = 2.f; // against `side`, which alone keeps the gun on the axis
 // All-round, every place is judged against an enemy straight out from the centre through it.
 inline Vec3 outward(Vec3 centre, Vec3 at, float distance, Vec3 otherwise) {
     const float dx = at.x - centre.x, dy = at.y - centre.y, len = std::hypot(dx, dy);
@@ -386,14 +393,15 @@ enum class Role : Byte { rifle, smg, mg, at, sniper, medic };
 // and the claim runs in that order, so one sandbag is the machine gunner's.
 inline constexpr Role by_claim[]{Role::mg, Role::at, Role::sniper, Role::medic, Role::smg}; // who picks first
 inline constexpr float cover_worth = 4.f; // more than any difference in where a spot lies
-inline float suits(Role role, bool facing, float forward, float side, float out, bool in_cover = false) {
+inline float suits(Role role, bool facing, float forward, float side, float out, bool in_cover = false,
+                   float outer = 0.f) {
     if (role == Role::rifle) return 0.f;
     const float cover = in_cover ? cover_worth : 0.f;
     if (!facing) return cover + (role == Role::medic || role == Role::sniper ? -out : out);
     switch (role) {
         case Role::medic: return cover - out - .5f * std::max(forward, 0.f); // the middle, never the front: every man is near
         case Role::sniper: return cover - forward + .25f * side; // back from the front, off to a side: the long view
-        case Role::mg: return cover + .5f * forward - side;       // on the axis, a little forward: the widest arc
+        case Role::mg: return cover + .5f * forward - side + outer_worth * outer; // on the axis, a little forward: the widest arc
         case Role::at: return cover + side - .25f * std::fabs(forward); // a flank: the side shot
         default: return cover + forward;                          // submachine gun: closest to the enemy
     }
@@ -931,11 +939,31 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
                 return hostiles >= hostile.size();
             });
         });
-    const s::Vec3 facing = policy::front(headings.data(), n, leading, hostile.data(), hostiles);
+    // A defence of other men beside this ground: the middle of its places and its front.
+    s::Vec3 beside{}, beside_front{};
+    unsigned beside_count = 0;
+    for (unsigned k = 0; k < post_count; ++k) {
+        const Post& other = posts[k];
+        bool own = other.commanded || other.stood_down ||
+                   !near_xy(other.goal, origin, radius + policy::neighbour_metres * metre);
+        for (unsigned i = 0; i < n && !own; ++i) own = other.man.matches(men[i]);
+        if (own) continue;
+        beside.x += other.goal.x, beside.y += other.goal.y, ++beside_count;
+        if (other.front.x != 0.f || other.front.y != 0.f) beside_front = other.front;
+    }
+    if (beside_count) beside.x /= static_cast<float>(beside_count), beside.y /= static_cast<float>(beside_count);
+    const s::Vec3 facing = policy::front(headings.data(), n, leading, hostile.data(), hostiles, &beside_front);
     const s::Vec3 to_enemy = policy::common_facing(hostile.data(), hostiles);
-    log::write(log::Level::verbose, "DEFEND-FRONT %s (%.2f %.2f) sightings=%u",
-               to_enemy.x != 0.f || to_enemy.y != 0.f ? "towards the enemy" : leading ? "the leader's facing" : "the men's facing",
-               static_cast<double>(facing.x), static_cast<double>(facing.y), hostiles);
+    const bool to_foe = to_enemy.x != 0.f || to_enemy.y != 0.f;
+    // Which side of this ground (across the front) the neighbour is on: +1, -1, or 0 for none or dead ahead.
+    const float beside_side = (beside.x - origin.x) * facing.y - (beside.y - origin.y) * facing.x;
+    const float outer_sign = !beside_count || std::fabs(beside_side) < 5.f * metre ? 0.f : beside_side > 0 ? -1.f : 1.f;
+    log::write(log::Level::verbose, "DEFEND-FRONT %s (%.2f %.2f) sightings=%u neighbours=%u outer=%.0f",
+               to_foe ? "towards the enemy"
+               : beside_front.x != 0.f || beside_front.y != 0.f ? "the neighbouring defence's"
+               : leading ? "the leader's facing" : "the men's facing",
+               static_cast<double>(facing.x), static_cast<double>(facing.y), hostiles, beside_count,
+               static_cast<double>(outer_sign));
     const bool has_facing = facing.x != 0.f || facing.y != 0.f;
     const auto towards = [&](s::Vec3 a, s::Vec3 b, s::Vec3 otherwise) {
         const float dx = b.x - a.x, dy = b.y - a.y, len = std::hypot(dx, dy);
@@ -1172,7 +1200,8 @@ inline void assign(const s::World& w, const Address* men, unsigned n) {
                 const float score = policy::suits(role, has_facing, ahead, std::fabs(dx * facing.y - dy * facing.x),
                                                   std::hypot(dx, dy),
                                                   policy::counts_as_cover(role, planned[i].cover, planned[i].worth,
-                                                                          has_facing, ahead));
+                                                                          has_facing, ahead),
+                                                  outer_sign * (dx * facing.y - dy * facing.x));
                 if (best == n || score > best_score) best = i, best_score = score;
             }
             // The same choice as for a man kept in cover: not behind cover he sees little over.

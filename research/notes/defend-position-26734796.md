@@ -925,3 +925,14 @@ unit directions; enemies on every side give none); the squad leader's facing; th
 all-round. Log `DEFEND-FRONT <which> (x y) sightings=n`. Seen in game: no enemy -> the leader's facing
 (fe1); assault coming in behind a squad that had walked away -> towards the enemy (fe3, `scenarios/fe2.sh`).
 Not seen: enemies on two sides.
+
+## Squads side by side (2026-12-10)
+
+A squad fortified within 40 m of the edge of its area of another standing defence (`policy::neighbour_metres`)
+takes that defence's front, after the enemy rule and before the leader's facing, and its machine gunner
+prefers the flank away from the neighbour (`suits(..., outer)`, `outer_worth` 2). Log: `DEFEND-FRONT the
+neighbouring defence's ... neighbours=n outer=+-1`. Seen in game (fs7, hill, `scenarios/fs.sh`): second squad
+took the first one's front, its machine gun 25 m out on the far side. Not built: splitting the frontage
+(the second squad still centres on where it stands; its places only avoid the first squad's).
+Test-driving: after a box selection the special panel is closed (toggle, then button); after a squad-icon
+click it stays open.
