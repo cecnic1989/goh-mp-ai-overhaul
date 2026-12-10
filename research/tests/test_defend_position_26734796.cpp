@@ -78,6 +78,12 @@ int main() {
         static_assert(p::may_refill(true, false, false, false, true) && !p::may_refill(false, false, false, false, true) &&
                       !p::may_refill(true, true, false, false, true) && !p::may_refill(true, false, true, false, true) &&
                       !p::may_refill(true, false, false, true, true) && !p::may_refill(true, false, false, false, false));
+        // A fallen man's weapon: the machine gun and the anti-tank weapon; a rifleman's to take, one in
+        // the open before one in cover.
+        static_assert(p::key_weapon(p::Role::mg) && p::key_weapon(p::Role::at) && !p::key_weapon(p::Role::rifle) &&
+                      !p::key_weapon(p::Role::sniper) && !p::key_weapon(p::Role::medic) && !p::key_weapon(p::Role::smg));
+        static_assert(p::may_take_over(true, true, true) && p::may_take_over(true, false, false) &&
+                      !p::may_take_over(true, false, true) && !p::may_take_over(false, true, false));
         static_assert(p::digs_for_others(p::Role::rifle) && p::digs_for_others(p::Role::smg) &&
                       !p::digs_for_others(p::Role::mg) && !p::digs_for_others(p::Role::medic) &&
                       !p::digs_for_others(p::Role::sniper) && !p::digs_for_others(p::Role::at));

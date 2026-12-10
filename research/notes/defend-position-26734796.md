@@ -885,3 +885,29 @@ sharing cover claims with tactical infantry, an offline fixture for
 - Seen in game (`local-work/scenarios/fa.sh`: both squads moved onto the hill, 7 fortified among 9
   others): the nearest planned place to a standing friend was 10.9 m away. One run, no enemy, no allied
   side in the scene (same code path as own men, but not seen).
+
+## A fallen man's weapon (2026-12-09)
+
+- Owner: when the machine gunner, the anti-tank man or the sniper falls, another man takes his weapon
+  and ammunition, and the key place.
+- The weapon itself is the original mod's job (`scavenge_module.hpp`: an idle regular rifleman takes a
+  loaded machine gun, anti-tank rifle or launcher lying within 16 m, no enemy seen within 18 m, and on
+  Hold Position goes back to where he stood). It never ran: `specialist()` asked whether the breed has
+  the mechanic ability, and every soldier's breed has it (ordinary men repair at rate 0.5 at
+  `info+0x1C`, a pioneer at 1.0). Now only a rate above 0.5 makes a mechanic. This changes the original
+  mod for every soldier, the enemy's too: riflemen now do what its README says they do.
+- The defence adds the place. `Post::role` (by weapon at the press; raised when a man is seen with a
+  machine gun or anti-tank weapon, never lowered: a man who is hit drops his weapon before he counts as
+  lost). `Loss::key` = the lost man's role was mg or at. After `loss_seconds`, with nobody fighting, one
+  rifleman (`may_take_over`: one in the open before one in cover) gets the fallen man's place as his own
+  (`took_over`: he moves up no more) and walks there by the ordinary `pending` path. One try a loss.
+  A key place comes before a plain cover place. The medic takes no place at the front.
+- Seen in game (`local-work/scenarios/fk.sh`, two scripted 150 mm shells on the gunner at the sandbags,
+  no enemy; twice): gunner lost, 69 s later a rifleman from the open sets off, 14-15 s after that he
+  carries the machine gun, and he holds the gunner's place to the end of the run.
+- Not seen: the anti-tank weapon (same code path), the ammunition (the original takes loose rounds from
+  a body only when the man is low), a take-over with an enemy in view, a gunner who falls in the open.
+  Not built: the sniper's rifle (the original mod does not count it as a weapon to take up).
+- Test rig: threat `kill` of `defend_threat.py` (`DT_AT="x,y[,150]"`, `DT_SHELLS=n`). The scripted
+  `die` and `die_from_knife` effects and `{human {health 0}}` only knock a man down (the medic had him
+  up again in 5 s); a real shell is what kills.
